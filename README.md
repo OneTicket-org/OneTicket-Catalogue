@@ -12,6 +12,7 @@ The service uses Spring Boot datasource properties to connect to its own Postgre
 | `SPRING_DATASOURCE_URL` | No | `jdbc:postgresql://localhost:5433/catalogue_db` | JDBC URL for the Catalogue database. |
 | `SPRING_DATASOURCE_USERNAME` | No | `catalogue` | PostgreSQL account used by Catalogue. |
 | `SPRING_DATASOURCE_PASSWORD` | Yes | None | Password for the Catalogue PostgreSQL account. Do not commit this value. |
+| `CATALOGUE_CORS_ALLOWED_ORIGINS` | No | `http://localhost:5173` | Comma-separated exact browser origins allowed to call the API (CORS). The default is the local web page. `*` is refused at boot. |
 
 Start PostgreSQL from the central `OneTicket-Main` Compose project before running Catalogue locally. Set `SPRING_DATASOURCE_PASSWORD` in the IntelliJ run configuration or in the shell environment. Its value should match `CATALOGUE_DB_PASSWORD` in the central, untracked `.env` file.
 
@@ -24,6 +25,32 @@ For PowerShell, set the password for the current terminal session before running
 ```powershell
 $env:SPRING_DATASOURCE_PASSWORD = "<value of CATALOGUE_DB_PASSWORD from OneTicket-Main/.env>"
 .\gradlew.bat bootRun
+```
+
+## Database schema
+
+Flyway applies the migrations in `src/main/resources/db/migration` at start-up (`V1__venues_events.sql` creates `venues` and `events`); Hibernate only validates the schema.
+
+## API
+
+Every route is under `/api/v1`; the contract is `docs/milestones/milestone2/catalogue_api.yaml` in `OneTicket-Main`. Errors are `application/problem+json` with a stable `code`.
+
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `GET /api/v1/events` | Public | One page of events `{items, nextCursor, limit}`, with `Cache-Control: public, max-age=300`. |
+
+`GET /api/v1/events` query parameters, all optional:
+
+- `fromDate` (inclusive), `toDate` (exclusive): ISO 8601 timestamps with an explicit offset; in a query string the `+` must be sent as `%2B`.
+- `title` (contains, case-insensitive), `city` and `genre` (case-insensitive), `country` (ISO 3166-1 alpha-2), `venueId`.
+- `sort`: `startsAt` (default), `-startsAt`, `title`, `-title`; ties are broken by ascending event id.
+- `limit`: default 50, clamped to 200 (`catalogue.pagination.*`); the served value is echoed in `limit`.
+- `cursor`: the `nextCursor` of the previous page, valid only with the same filters and sort; `nextCursor` is `null` on the last page.
+
+Each event's `startsAt` carries the UTC offset in force at its venue (`venue.timeZone`); `salesOpenAt` is an instant to show in the reader's time zone. Invalid parameters answer `400 MALFORMED_REQUEST`.
+
+```sh
+curl 'http://localhost:8081/api/v1/events?fromDate=2029-09-01T00:00:00%2B02:00&limit=2'
 ```
 
 ## Tests
