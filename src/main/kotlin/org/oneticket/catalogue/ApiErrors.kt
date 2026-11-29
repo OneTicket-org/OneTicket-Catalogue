@@ -60,6 +60,15 @@ class ValidationFailedException(errors: List<FieldError>) : ApiException(
     extras = mapOf("errors" to errors)
 )
 
+/** A query string or body that cannot be parsed: 400 MALFORMED_REQUEST ([API-18], contract `BadRequest`). */
+class MalformedRequestException(detail: String) : ApiException(
+    status = HttpStatus.BAD_REQUEST,
+    slug = "malformed-request",
+    title = "Malformed request",
+    code = "MALFORMED_REQUEST",
+    detail = detail
+)
+
 /** Maps a Jakarta constraint to the validation codes of the contract ([STY-20]). */
 private fun validationCode(constraint: String?): String = when (constraint) {
     "NotNull", "NotBlank", "NotEmpty" -> "REQUIRED"
