@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.OffsetDateTime
 
-// Wire DTOs of the contract (milestone2/catalogue_api.yaml), versioned with the API ([SVC-06]).
+// Wire DTOs of the contract, versioned with the API ([SVC-06]).
 
 data class VenueRefDto(val id: Long, val name: String, val city: String, val country: String, val timeZone: String)
 

@@ -23,10 +23,13 @@ import java.time.ZoneId
 @Entity
 @Table(name = "venues")
 class VenueEntity(
-    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    var id: Long? = null,
     var name: String,
     var city: String,
-    @JdbcTypeCode(SqlTypes.CHAR) @Column(length = 2) var country: String,
+    @JdbcTypeCode(SqlTypes.CHAR) @Column(length = 2)
+    var country: String,
     var timeZone: String,
     @Version var version: Long = 0
 ) {

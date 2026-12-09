@@ -4,7 +4,6 @@ import org.oneticket.catalogue.CatalogueProps
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-/** Event use cases ([STY-32]); no HTTP concepts here ([SVC-03]). */
 @Service
 class EventService(private val events: EventRepository, private val props: CatalogueProps) {
 
