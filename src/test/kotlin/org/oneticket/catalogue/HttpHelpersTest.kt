@@ -1,5 +1,9 @@
 package org.oneticket.catalogue
 
+import org.oneticket.catalogue.config.CatalogueProps
+import org.oneticket.catalogue.events.etagOf
+import org.oneticket.catalogue.events.ifMatchSatisfied
+import org.oneticket.catalogue.events.matchesIfNoneMatch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
