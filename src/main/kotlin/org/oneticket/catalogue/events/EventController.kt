@@ -32,12 +32,12 @@ data class EventPageDto(val items: List<EventDto>, val nextCursor: String?, val 
  * `salesOpenAt` only needs an explicit offset ([API-05]) and clients ignore which one ([API-56]).
  */
 fun Event.toDto(): EventDto = EventDto(
-    id = id,
+    id = id.value,
     title = title,
     genre = genre,
     startsAt = startsAt.atZone(venue.timeZone).toOffsetDateTime(),
     salesOpenAt = salesOpenAt.atZone(venue.timeZone).toOffsetDateTime(),
-    venue = VenueRefDto(venue.id, venue.name, venue.city, venue.country.value, venue.timeZone.id)
+    venue = VenueRefDto(venue.id.value, venue.name, venue.city, venue.country.value, venue.timeZone.id)
 )
 
 /** Event endpoints; `/api/v1` is mounted once by `WebConfig` ([API-10]). Thin handlers ([SVC-02]). */
@@ -67,7 +67,7 @@ class EventController(private val service: EventService) {
                 fromDate = fromDate?.toInstant(),
                 toDate = toDate?.toInstant(),
                 title = title,
-                venueId = venueId,
+                venueId = venueId?.let(::VenueId),
                 city = city,
                 country = country?.let { CountryCode(it) },
                 genre = genre

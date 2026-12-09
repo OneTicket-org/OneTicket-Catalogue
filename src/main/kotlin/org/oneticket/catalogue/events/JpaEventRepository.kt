@@ -63,12 +63,12 @@ class EventRow(
     val venueTimeZone: String
 ) {
     fun toDomain(): Event = Event(
-        id = id,
+        id = EventId(id),
         title = title,
         genre = genre,
         startsAt = startsAt,
         salesOpenAt = salesOpenAt,
-        venue = Venue(venueId, venueName, venueCity, CountryCode(venueCountry), ZoneId.of(venueTimeZone))
+        venue = Venue(VenueId(venueId), venueName, venueCity, CountryCode(venueCountry), ZoneId.of(venueTimeZone))
     )
 }
 
@@ -87,7 +87,7 @@ class JpaEventRepository(private val em: EntityManager) : EventRepository {
         if (f.fromDate != null) filter("e.startsAt >= :fromDate", "fromDate", f.fromDate)
         if (f.toDate != null) filter("e.startsAt < :toDate", "toDate", f.toDate)
         if (f.title != null) filter("lower(e.title) like lower(:title) escape '\\'", "title", "%${likeEscaped(f.title)}%")
-        if (f.venueId != null) filter("v.id = :venueId", "venueId", f.venueId)
+        if (f.venueId != null) filter("v.id = :venueId", "venueId", f.venueId.value)
         if (f.city != null) filter("lower(v.city) = lower(:city)", "city", f.city)
         if (f.country != null) filter("v.country = :country", "country", f.country.value)
         if (f.genre != null) filter("lower(e.genre) = lower(:genre)", "genre", f.genre)
@@ -103,7 +103,7 @@ class JpaEventRepository(private val em: EntityManager) : EventRepository {
             }
             where += "$sortField $beyond :afterKey or ($sortField = :afterKey and e.id > :afterId)"
             params["afterKey"] = key
-            params["afterId"] = after.id
+            params["afterId"] = after.id.value
         }
 
         val jpql = buildString {

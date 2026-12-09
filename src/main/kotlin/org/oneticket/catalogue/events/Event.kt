@@ -20,10 +20,26 @@ value class CountryCode(val value: String) {
     }
 }
 
-data class Venue(val id: Long, val name: String, val city: String, val country: CountryCode, val timeZone: ZoneId)
+/** Database id of a venue; ids start at 1. */
+@JvmInline
+value class VenueId(val value: Long) {
+    init {
+        require(value >= 1) { "venueId must be at least 1." }
+    }
+}
+
+/** Database id of an event; ids start at 1. */
+@JvmInline
+value class EventId(val value: Long) {
+    init {
+        require(value >= 1) { "eventId must be at least 1." }
+    }
+}
+
+data class Venue(val id: VenueId, val name: String, val city: String, val country: CountryCode, val timeZone: ZoneId)
 
 data class Event(
-    val id: Long,
+    val id: EventId,
     val title: String,
     val genre: String,
     val startsAt: Instant,
@@ -53,7 +69,7 @@ data class EventFilters(
     val fromDate: Instant? = null,
     val toDate: Instant? = null,
     val title: String? = null,
-    val venueId: Long? = null,
+    val venueId: VenueId? = null,
     val city: String? = null,
     val country: CountryCode? = null,
     val genre: String? = null
@@ -63,7 +79,6 @@ data class EventFilters(
         requireLength("title", title, 200)
         requireLength("city", city, 100)
         requireLength("genre", genre, 50)
-        if (venueId != null) require(venueId >= 1) { "venueId must be at least 1." }
     }
 
     private fun requireLength(name: String, value: String?, max: Int) {
@@ -72,7 +87,7 @@ data class EventFilters(
 
     /** Identifies the filters a cursor was issued for, so it cannot be replayed on another query. */
     fun fingerprint(): String {
-        val canonical = listOf(fromDate, toDate, title?.lowercase(), venueId, city?.lowercase(), country?.value, genre?.lowercase())
+        val canonical = listOf(fromDate, toDate, title?.lowercase(), venueId?.value, city?.lowercase(), country?.value, genre?.lowercase())
             .joinToString("\u0000")
         return CRC32().apply { update(canonical.toByteArray(UTF_8)) }.value.toString(16)
     }
@@ -87,7 +102,7 @@ sealed interface SortKey {
 }
 
 /** Keyset position: the page continues strictly after (`key`, `id`) in the search's order ([API-35]). */
-data class EventCursor(val key: SortKey, val id: Long) {
+data class EventCursor(val key: SortKey, val id: EventId) {
 
     /**
      * The opaque token handed to clients ([API-36], [STY-71]): base64 of `sort|filters|id|key`, bound
@@ -98,7 +113,7 @@ data class EventCursor(val key: SortKey, val id: Long) {
             is SortKey.StartsAt -> key.value.toString()
             is SortKey.Title -> key.value
         }
-        val payload = "${search.sort.wireName}|${search.filters.fingerprint()}|$id|$value"
+        val payload = "${search.sort.wireName}|${search.filters.fingerprint()}|${id.value}|$value"
         return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray(UTF_8))
     }
 
@@ -116,7 +131,7 @@ data class EventCursor(val key: SortKey, val id: Long) {
             if (parts.size != 4) return null
             val (sort, fingerprint, id, value) = parts
             if (sort != search.sort.wireName || fingerprint != search.filters.fingerprint()) return null
-            val eventId = id.toLongOrNull() ?: return null
+            val eventId = id.toLongOrNull()?.takeIf { it >= 1 }?.let(::EventId) ?: return null
             val key = if (search.sort.byTitle) SortKey.Title(value)
             else SortKey.StartsAt(runCatching { Instant.parse(value) }.getOrNull() ?: return null)
             return EventCursor(key, eventId)

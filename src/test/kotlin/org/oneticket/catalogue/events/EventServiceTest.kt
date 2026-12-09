@@ -14,8 +14,8 @@ private class InMemoryEventRepository(private val events: List<Event>) : EventRe
 
     override fun page(search: EventSearch, after: EventCursor?, size: Int): List<Event> {
         requestedSizes += size
-        return events.sortedWith(compareBy({ it.startsAt }, { it.id }))
-            .filter { after == null || (it.startsAt to it.id) > ((after.key as SortKey.StartsAt).value to after.id) }
+        return events.sortedWith(compareBy({ it.startsAt }, { it.id.value }))
+            .filter { after == null || (it.startsAt to it.id.value) > ((after.key as SortKey.StartsAt).value to after.id.value) }
             .take(size)
     }
 
@@ -25,9 +25,9 @@ private class InMemoryEventRepository(private val events: List<Event>) : EventRe
 
 // No Spring, no database: the service is a plain constructor call ([STY-80]).
 class EventServiceTest {
-    private val venue = Venue(1, "Teatro Regio", "Torino", CountryCode("IT"), ZoneId.of("Europe/Rome"))
+    private val venue = Venue(VenueId(1), "Teatro Regio", "Torino", CountryCode("IT"), ZoneId.of("Europe/Rome"))
     private val events = (1L..5L).map {
-        Event(it, "Event $it", "Opera", Instant.parse("2029-09-0${it}T19:00:00Z"), Instant.parse("2029-06-01T08:00:00Z"), venue)
+        Event(EventId(it), "Event $it", "Opera", Instant.parse("2029-09-0${it}T19:00:00Z"), Instant.parse("2029-06-01T08:00:00Z"), venue)
     }
     private val props = CatalogueProps(CatalogueProps.Pagination(2, 3), CatalogueProps.Cors(emptyList(), Duration.ZERO))
     private val search = EventSearch(EventFilters(), EventSort.DEFAULT)
@@ -36,10 +36,10 @@ class EventServiceTest {
     fun `reads one extra row to decide whether a next page exists`() {
         val repo = InMemoryEventRepository(events)
         val page = EventService(repo, props).list(search, null, null)
-        assertEquals(listOf(1L, 2L), page.items.map { it.id })
+        assertEquals(listOf(1L, 2L), page.items.map { it.id.value })
         assertEquals(2, page.limit)
         assertEquals(listOf(3), repo.requestedSizes)
-        assertEquals(EventCursor(SortKey.StartsAt(events[1].startsAt), 2), page.next)
+        assertEquals(EventCursor(SortKey.StartsAt(events[1].startsAt), EventId(2)), page.next)
     }
 
     @Test
@@ -48,13 +48,13 @@ class EventServiceTest {
         val first = service.list(search, null, 100)
         assertEquals(3, first.limit)
         val last = service.list(search, first.next, 100)
-        assertEquals(listOf(4L, 5L), last.items.map { it.id })
+        assertEquals(listOf(4L, 5L), last.items.map { it.id.value })
         assertNull(last.next)
     }
 
     @Test
     fun `a cursor only decodes for the sort and filters it was issued for`() {
-        val cursor = EventCursor(SortKey.Title("La Traviata | Atto I"), 7)
+        val cursor = EventCursor(SortKey.Title("La Traviata | Atto I"), EventId(7))
         val byTitle = EventSearch(EventFilters(title = "tra"), EventSort.TITLE)
         val token = cursor.encode(byTitle)
         assertEquals(cursor, EventCursor.decode(token, byTitle))
