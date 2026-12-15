@@ -12,6 +12,7 @@ import org.oneticket.catalogue.domain.EventSort
 import org.oneticket.catalogue.domain.SortKey
 import org.oneticket.catalogue.domain.Venue
 import org.oneticket.catalogue.domain.VenueId
+import org.oneticket.catalogue.domain.VersionedEvent
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -29,6 +30,8 @@ private class InMemoryEventRepository(private val events: List<Event>) : EventRe
             .filter { after == null || (it.startsAt to it.id.value) > ((after.key as SortKey.StartsAt).value to after.id.value) }
             .take(size)
     }
+
+    override fun find(id: EventId): VersionedEvent? = events.firstOrNull { it.id == id }?.let { VersionedEvent(it, 0, 0) }
 
     private operator fun Pair<Instant, Long>.compareTo(other: Pair<Instant, Long>): Int =
         compareValuesBy(this, other, { it.first }, { it.second })

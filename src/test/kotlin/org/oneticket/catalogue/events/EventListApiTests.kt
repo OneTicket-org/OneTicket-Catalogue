@@ -3,7 +3,9 @@ package org.oneticket.catalogue.events
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -40,6 +42,10 @@ class EventListApiTests {
 
     @Autowired
     private lateinit var jdbc: JdbcClient
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private lateinit var handlerMapping: RequestMappingHandlerMapping
 
     private val client = HttpClient.newHttpClient()
     private val json = JsonMapper.builder().build()
@@ -141,6 +147,61 @@ class EventListApiTests {
         assertEquals("http://localhost:5173", r.headers().firstValue("Access-Control-Allow-Origin").orElse(null))
         assertTrue(r.headers().firstValue("Access-Control-Expose-Headers").orElse("").contains("X-Request-Id"))
         assertEquals(403, get("/api/v1/events", mapOf("Origin" to "http://evil.example")).statusCode())
+    }
+
+    @Test
+    fun `an event is returned with its ETag and is publicly cacheable`() {
+        val r = get("/api/v1/events/1")
+        assertEquals(200, r.statusCode(), r.body())
+        assertEquals("\"v0-0\"", r.headers().firstValue("ETag").orElse(null))
+        assertEquals("public, max-age=300", r.headers().firstValue("Cache-Control").orElse(null))
+        val event = json.readTree(r.body())
+        assertEquals(1L, event["id"].asLong())
+        assertEquals("La Traviata", event["title"].asString())
+        assertEquals("2029-09-01T21:00:00+02:00", event["startsAt"].asString())
+        assertEquals("Europe/Rome", event["venue"]["timeZone"].asString())
+    }
+
+    @Test
+    fun `If-None-Match answers 304 until the event or its venue changes`() {
+        val etag = get("/api/v1/events/1").headers().firstValue("ETag").get()
+        val notModified = get("/api/v1/events/1", mapOf("If-None-Match" to etag))
+        assertEquals(304, notModified.statusCode())
+        assertEquals("", notModified.body())
+        assertEquals(etag, notModified.headers().firstValue("ETag").orElse(null))
+
+        // The representation embeds venue data: a venue change must invalidate the cached event.
+        jdbc.sql("UPDATE venues SET name = 'Regio', version = version + 1 WHERE id = 1").update()
+        val afterVenue = get("/api/v1/events/1", mapOf("If-None-Match" to etag))
+        assertEquals(200, afterVenue.statusCode())
+        assertEquals("\"v0-1\"", afterVenue.headers().firstValue("ETag").get())
+
+        jdbc.sql("UPDATE events SET title = 'Traviata', version = version + 1 WHERE id = 1").update()
+        assertEquals("\"v1-1\"", get("/api/v1/events/1", mapOf("If-None-Match" to "\"v0-1\"")).headers().firstValue("ETag").get())
+    }
+
+    @Test
+    fun `a missing event is a 404 EVENT_NOT_FOUND and a bad id a 400`() {
+        val missing = get("/api/v1/events/999")
+        assertEquals(404, missing.statusCode())
+        assertEquals("EVENT_NOT_FOUND", json.readTree(missing.body())["code"].asString())
+        listOf("0", "abc").forEach { id ->
+            val r = get("/api/v1/events/$id")
+            assertEquals(400, r.statusCode(), id)
+            assertEquals("MALFORMED_REQUEST", json.readTree(r.body())["code"].asString(), id)
+        }
+    }
+
+    @Test
+    fun `every served route is an operation of the committed contract`() {
+        val contract = OpenApiContract.load()
+        val served = handlerMapping.handlerMethods.keys.flatMap { info ->
+            val methods = info.methodsCondition.methods.map { it.name.lowercase() }
+            info.patternValues.filter { it.startsWith("/api/v1/") }
+                .flatMap { pattern -> methods.map { it to pattern.removePrefix("/api/v1") } }
+        }
+        assertTrue(served.isNotEmpty())
+        served.forEach { (method, path) -> assertTrue(contract.hasOperation(method, path), "$method $path is not in the contract") }
     }
 
     @Test
