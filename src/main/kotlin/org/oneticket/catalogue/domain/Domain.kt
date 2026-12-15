@@ -19,6 +19,12 @@ data class Event(
     val venue: Venue
 )
 
+/**
+ * An event as read on its own, with the row versions of the event and of its venue: the representation
+ * embeds venue data (name, time zone that sets the `startsAt` offset), so a change to either alters it.
+ */
+data class VersionedEvent(val event: Event, val version: Long, val venueVersion: Long)
+
 /** Whitelisted sort orders of the event list ([API-35]); ties are always broken by ascending id. */
 enum class EventSort(val wireName: String, val byTitle: Boolean, val descending: Boolean) {
     STARTS_AT("startsAt", byTitle = false, descending = false),

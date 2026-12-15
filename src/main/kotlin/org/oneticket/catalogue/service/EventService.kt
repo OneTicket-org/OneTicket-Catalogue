@@ -12,6 +12,8 @@ import org.oneticket.catalogue.domain.EventSort
 import org.oneticket.catalogue.domain.SortKey
 import org.oneticket.catalogue.domain.Venue
 import org.oneticket.catalogue.domain.VenueId
+import org.oneticket.catalogue.domain.VersionedEvent
+import org.oneticket.catalogue.errors.EventNotFoundException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -30,4 +32,8 @@ class EventService(private val events: EventRepository, private val props: Catal
         val next = if (rows.size > limit) EventCursor.after(items.last(), search.sort) else null
         return EventPage(items, next, limit)
     }
+
+    /** One event; [EventNotFoundException] (404 EVENT_NOT_FOUND) when absent. */
+    @Transactional(readOnly = true)
+    fun get(id: EventId): VersionedEvent = events.find(id) ?: throw EventNotFoundException(id)
 }

@@ -11,6 +11,7 @@ import org.oneticket.catalogue.domain.EventSort
 import org.oneticket.catalogue.domain.SortKey
 import org.oneticket.catalogue.domain.Venue
 import org.oneticket.catalogue.domain.VenueId
+import org.oneticket.catalogue.domain.VersionedEvent
 import org.oneticket.catalogue.service.EventRepository
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -87,6 +88,26 @@ class EventRow(
     )
 }
 
+/** One event with the row versions of the event and its venue, in a single query. */
+class VersionedEventRow(
+    id: Long,
+    title: String,
+    genre: String,
+    startsAt: Instant,
+    salesOpenAt: Instant,
+    venueId: Long,
+    venueName: String,
+    venueCity: String,
+    venueCountry: String,
+    venueTimeZone: String,
+    private val version: Long,
+    private val venueVersion: Long
+) {
+    private val row = EventRow(id, title, genre, startsAt, salesOpenAt, venueId, venueName, venueCity, venueCountry, venueTimeZone)
+
+    fun toDomain(): VersionedEvent = VersionedEvent(row.toDomain(), version, venueVersion)
+}
+
 @Repository
 class JpaEventRepository(private val em: EntityManager) : EventRepository {
 
@@ -132,6 +153,14 @@ class JpaEventRepository(private val em: EntityManager) : EventRepository {
         params.forEach { (name, value) -> query.setParameter(name, value) }
         return query.resultList.map { it.toDomain() }
     }
+
+    override fun find(id: EventId): VersionedEvent? =
+        em.createQuery(
+            "select new ${VersionedEventRow::class.java.name}" +
+                "(e.id, e.title, e.genre, e.startsAt, e.salesOpenAt, v.id, v.name, v.city, v.country, v.timeZone, e.version, v.version)" +
+                " from EventEntity e join e.venue v where e.id = :id",
+            VersionedEventRow::class.java
+        ).setParameter("id", id.value).resultList.firstOrNull()?.toDomain()
 
     private fun likeEscaped(text: String): String =
         text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

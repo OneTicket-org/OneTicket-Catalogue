@@ -15,9 +15,12 @@ import org.oneticket.catalogue.errors.MalformedRequestException
 import org.oneticket.catalogue.service.EventService
 import org.springframework.format.annotation.DateTimeFormat
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
@@ -98,6 +101,27 @@ class EventController(private val service: EventService) {
         val page = service.list(search, after, limit)
         val body = EventPageDto(page.items.map { it.toDto() }, page.next?.encode(search), page.limit)
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PUBLIC_READ_CACHE).body(body)
+    }
+
+    /**
+     * `getEvent`: public ([ADR-0002]), cacheable for minutes ([API-31]); `If-None-Match` matching the
+     * current ETag answers 304 with an empty body ([API-32], [API-34]).
+     */
+    @GetMapping("/{eventId}", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun get(
+        @PathVariable eventId: Long,
+        @RequestHeader(HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?
+    ): ResponseEntity<EventDto> {
+        val id = parsed { EventId(eventId) }
+        val found = service.get(id)
+        val etag = eventEtagOf(found.version, found.venueVersion)
+        val headers = HttpHeaders()
+        headers.eTag = etag
+        headers.cacheControl = PUBLIC_READ_CACHE
+        if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED).headers(headers).build()
+        }
+        return ResponseEntity.ok().headers(headers).body(found.event.toDto())
     }
 
     /** Domain constructors validate with `require`; at the HTTP boundary that is the client's mistake. */
