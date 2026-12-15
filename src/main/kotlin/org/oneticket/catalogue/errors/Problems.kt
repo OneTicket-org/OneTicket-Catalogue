@@ -1,5 +1,6 @@
-package org.oneticket.catalogue
+package org.oneticket.catalogue.errors
 
+import org.oneticket.catalogue.domain.EventId
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.http.HttpHeaders
@@ -58,6 +59,24 @@ class ValidationFailedException(errors: List<FieldError>) : ApiException(
     code = "VALIDATION_FAILED",
     detail = "The request has invalid fields.",
     extras = mapOf("errors" to errors)
+)
+
+/** A query string or body that cannot be parsed: 400 MALFORMED_REQUEST ([API-18], contract `BadRequest`). */
+class MalformedRequestException(detail: String) : ApiException(
+    status = HttpStatus.BAD_REQUEST,
+    slug = "malformed-request",
+    title = "Malformed request",
+    code = "MALFORMED_REQUEST",
+    detail = detail
+)
+
+/** The event does not exist: 404 EVENT_NOT_FOUND (contract `EventNotFound`). */
+class EventNotFoundException(id: EventId) : ApiException(
+    status = HttpStatus.NOT_FOUND,
+    slug = "event-not-found",
+    title = "Event not found",
+    code = "EVENT_NOT_FOUND",
+    detail = "Event ${id.value} does not exist."
 )
 
 /** Maps a Jakarta constraint to the validation codes of the contract ([STY-20]). */

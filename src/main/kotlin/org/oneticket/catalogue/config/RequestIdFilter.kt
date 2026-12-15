@@ -1,4 +1,4 @@
-package org.oneticket.catalogue
+package org.oneticket.catalogue.config
 
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
