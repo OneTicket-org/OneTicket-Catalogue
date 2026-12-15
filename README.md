@@ -33,11 +33,12 @@ Flyway applies the migrations in `src/main/resources/db/migration` at start-up (
 
 ## API
 
-Every route is under `/api/v1`; the contract is `docs/milestones/milestone2/catalogue_api.yaml` in `OneTicket-Main`. Errors are `application/problem+json` with a stable `code`.
+Every route is under `/api/v1`; the contract is [`docs/catalogue_api.yaml`](docs/catalogue_api.yaml). The tests fail if a served route is missing from it, or if an operation lacks an `operationId` or a parameter/schema lacks a description. Errors are `application/problem+json` with a stable `code`.
 
 | Method and path | Auth | Description |
 | --- | --- | --- |
 | `GET /api/v1/events` | Public | One page of events `{items, nextCursor, limit}`, with `Cache-Control: public, max-age=300`. |
+| `GET /api/v1/events/{eventId}` | Public | One event, with `Cache-Control: public, max-age=300` and a strong `ETag` (`"v{event version}-{venue version}"`); `If-None-Match` answers `304` while the ETag matches. Unknown id: `404 EVENT_NOT_FOUND`. |
 
 `GET /api/v1/events` query parameters, all optional:
 
