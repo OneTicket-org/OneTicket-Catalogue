@@ -116,4 +116,13 @@ class EventServiceTest {
         assertEquals("OUT_OF_RANGE", errors.single().code)
         assertEquals(emptyList(), repo.created)
     }
+
+    @Test
+    fun `create rejects simultaneous sales opening and event start`() {
+        val repo = InMemoryEventRepository(events)
+        val time = Instant.parse("2029-10-01T19:00:00Z")
+        val failure = runCatching { EventService(repo, props).create("Event", "Opera", time, time, VenueId(1)) }.exceptionOrNull()
+        assertTrue(failure is ValidationFailedException)
+        assertTrue(repo.created.isEmpty())
+    }
 }

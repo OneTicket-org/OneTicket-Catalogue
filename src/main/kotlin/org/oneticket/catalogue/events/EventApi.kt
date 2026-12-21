@@ -155,7 +155,7 @@ class EventController(private val service: EventService, private val poster: Ide
 
     /**
      * `createEvent`: public ([ADR-0002]); idempotent via `Idempotency-Key` ([API-23]) — a finished
-     * request replays its stored response, one still running answers 409, and the same key with a
+     * request replays its stored response. Concurrent requests can wait for completion, and the same key with a
      * different body answers 422 ([API-25]..[API-28]). The 201 points at the new resource and
      * carries its strong ETag ([API-17], [API-33]).
      */

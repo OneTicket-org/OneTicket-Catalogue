@@ -8,6 +8,9 @@ import org.oneticket.catalogue.domain.EventSearch
 import org.oneticket.catalogue.domain.VersionedEvent
 import org.oneticket.catalogue.domain.VersionedVenue
 import org.oneticket.catalogue.domain.VenueId
+import org.oneticket.catalogue.domain.Venue
+import org.oneticket.catalogue.domain.VenueCursor
+import org.oneticket.catalogue.domain.VenueSearch
 import java.time.Instant
 import java.time.ZoneId
 
@@ -25,6 +28,7 @@ interface EventRepository {
 
 /** Port of the venue store ([SVC-13]); answers in domain types only ([SVC-05]). */
 interface VenueRepository {
+    fun page(search: VenueSearch, after: VenueCursor?, size: Int): List<Venue>
     /** The venue with its row version; null when it does not exist. */
     fun find(id: VenueId): VersionedVenue?
 

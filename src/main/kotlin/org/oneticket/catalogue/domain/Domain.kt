@@ -26,7 +26,7 @@ data class Event(
     init {
         requireLength("title", title, 200)
         requireLength("genre", genre, 50)
-        require(!salesOpenAt.isAfter(startsAt)) { "salesOpenAt must not be later than startsAt." }
+        require(salesOpenAt.isBefore(startsAt)) { "salesOpenAt must be earlier than startsAt." }
     }
 }
 

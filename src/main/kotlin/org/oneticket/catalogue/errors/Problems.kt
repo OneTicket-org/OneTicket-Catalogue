@@ -80,6 +80,14 @@ class EventNotFoundException(id: EventId) : ApiException(
     detail = "Event ${id.value} does not exist."
 )
 
+class VenueResourceNotFoundException(id: VenueId) : ApiException(
+    status = HttpStatus.NOT_FOUND,
+    slug = "venue-not-found",
+    title = "Venue not found",
+    code = "VENUE_NOT_FOUND",
+    detail = "Venue ${id.value} does not exist."
+)
+
 /**
  * The venue referenced by a created event does not exist: 422 VENUE_NOT_FOUND (contract
  * `VenueReferenceNotFound`); the field is `venueId` with the per-field code NOT_FOUND ([STY-20]).

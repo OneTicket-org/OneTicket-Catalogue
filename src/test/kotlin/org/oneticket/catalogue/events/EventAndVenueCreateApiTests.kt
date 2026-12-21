@@ -18,6 +18,9 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpResponse.BodyHandlers
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -50,8 +53,8 @@ class EventAndVenueCreateApiTests {
         jdbc.sql("TRUNCATE events, venues, idempotency_keys RESTART IDENTITY CASCADE").update()
         jdbc.sql(
             """
-            INSERT INTO venues (id, name, city, country, time_zone) VALUES
-              (1, 'Teatro Regio', 'Torino', 'IT', 'Europe/Rome')
+            INSERT INTO venues (name, city, country, time_zone) VALUES
+              ('Teatro Regio', 'Torino', 'IT', 'Europe/Rome')
             """
         ).update()
     }
@@ -273,5 +276,80 @@ class EventAndVenueCreateApiTests {
         assertNotNull(errors)
         assertEquals("salesOpenAt", errors[0]["field"].asText())
         assertEquals("OUT_OF_RANGE", errors[0]["code"].asText())
+    }
+
+    @Test
+    fun `venue location can be read and conditionally revalidated`() {
+        val payload = """{"name":"Arena","city":"Milano","country":"IT","timeZone":"Europe/Rome"}"""
+        val created = post("/api/v1/venues", UUID.randomUUID().toString(), payload)
+        assertEquals(201, created.statusCode(), created.body())
+        val location = created.headers().firstValue("Location").orElseThrow()
+        val etag = created.headers().firstValue("ETag").orElseThrow()
+        val request = HttpRequest.newBuilder(URI("http://localhost:$port$location")).GET()
+        val read = client.send(request.build(), BodyHandlers.ofString())
+        assertEquals(200, read.statusCode())
+        assertEquals(json.readTree(created.body()), json.readTree(read.body()))
+        val conditional = client.send(request.header("If-None-Match", etag).build(), BodyHandlers.ofString())
+        assertEquals(304, conditional.statusCode())
+        assertEquals("", conditional.body())
+    }
+
+    @Test
+    fun `venue list filters and paginates without repeating rows`() {
+        jdbc.sql("INSERT INTO venues (name, city, country, time_zone) VALUES ('Arena', 'Torino', 'IT', 'Europe/Rome'), ('Arena', 'Torino', 'IT', 'Europe/Rome'), ('Other', 'Milano', 'IT', 'Europe/Rome')").update()
+        fun get(path: String) = client.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).GET().build(), BodyHandlers.ofString())
+        val first = get("/api/v1/venues?city=Torino&limit=2")
+        assertEquals(200, first.statusCode(), first.body())
+        val page = json.readTree(first.body())
+        assertEquals(2, page["items"].size())
+        val cursor = page["nextCursor"].asText()
+        val second = get("/api/v1/venues?city=Torino&limit=2&cursor=$cursor")
+        assertEquals(200, second.statusCode(), second.body())
+        val last = json.readTree(second.body())
+        assertEquals(1, last["items"].size())
+        assertTrue(last["nextCursor"].isNull)
+        assertEquals(400, get("/api/v1/venues?city=Milano&cursor=$cursor").statusCode())
+    }
+
+    @Test
+    fun `invalid country zone and equal event times are rejected`() {
+        val key = UUID.randomUUID().toString()
+        val invalidCountry = post("/api/v1/venues", key, """{"name":"Arena","city":"Milano","country":"ZZ","timeZone":"Europe/Rome"}""")
+        assertEquals(422, invalidCountry.statusCode(), invalidCountry.body())
+        val invalidZone = post("/api/v1/venues", UUID.randomUUID().toString(), """{"name":"Arena","city":"Milano","country":"IT","timeZone":"+02:00"}""")
+        assertEquals(400, invalidZone.statusCode(), invalidZone.body())
+        val event = post("/api/v1/events", UUID.randomUUID().toString(), """{"title":"Event","genre":"Opera","startsAt":"2029-09-01T19:00:00Z","salesOpenAt":"2029-09-01T19:00:00Z","venueId":1}""")
+        assertEquals(422, event.statusCode(), event.body())
+    }
+
+    @Test
+    fun `concurrent retries create one venue and replay the response`() {
+        val key = UUID.randomUUID().toString()
+        val payload = """{"name":"Arena","city":"Milano","country":"IT","timeZone":"Europe/Rome"}"""
+        val executor = Executors.newFixedThreadPool(6)
+        val start = CountDownLatch(1)
+        try {
+            val calls = (1..6).map { executor.submit<HttpResponse<String>> { start.await(); post("/api/v1/venues", key, payload) } }
+            start.countDown()
+            val responses = calls.map { it.get(30, TimeUnit.SECONDS) }
+            responses.forEach { assertEquals(201, it.statusCode(), it.body()) }
+            assertEquals(1, responses.map { it.body() }.distinct().size)
+            assertEquals(1, responses.map { it.headers().firstValue("Location").orElseThrow() }.distinct().size)
+            assertEquals(1, jdbc.sql("SELECT count(*) FROM venues WHERE name = 'Arena'").query(Int::class.java).single())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `business failures are replayed with the same problem body`() {
+        val key = UUID.randomUUID().toString()
+        val payload = """{"title":"Event","genre":"Opera","startsAt":"2029-09-01T19:00:00Z","salesOpenAt":"2029-06-01T08:00:00Z","venueId":999}"""
+        val first = post("/api/v1/events", key, payload)
+        val second = post("/api/v1/events", key, payload)
+        assertEquals(422, first.statusCode(), first.body())
+        assertEquals(422, second.statusCode(), second.body())
+        assertEquals(first.body(), second.body())
+        assertTrue(second.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json"))
     }
 }

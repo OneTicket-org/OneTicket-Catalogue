@@ -37,6 +37,8 @@ Every route is under `/api/v1`; the contract is [`docs/catalogue_api.yaml`](docs
 
 | Method and path | Auth | Description |
 | --- | --- | --- |
+| `GET /api/v1/venues` | Public | One page of venues. Supports `city`, `country`, `sort` (`name` or `-name`), `limit` and `cursor`. |
+| `GET /api/v1/venues/{venueId}` | Public | One venue with `ETag` and public cache headers. `If-None-Match` can return `304`; an unknown id returns `404 VENUE_NOT_FOUND`. |
 | `GET /api/v1/events` | Public | One page of events `{items, nextCursor, limit}`, with `Cache-Control: public, max-age=300`. |
 | `GET /api/v1/events/{eventId}` | Public | One event, with `Cache-Control: public, max-age=300` and a strong `ETag` (`"v{event version}-{venue version}"`); `If-None-Match` answers `304` while the ETag matches. Unknown id: `404 EVENT_NOT_FOUND`. |
 | `POST /api/v1/events` | Public | Creates an event at an existing venue; requires `Idempotency-Key` header (UUID). Returns `201 Created` with `Location` and `ETag`. Validation: `salesOpenAt` must precede `startsAt` (422 `VALIDATION_FAILED`), valid `venueId` required (422 `VENUE_NOT_FOUND`). |

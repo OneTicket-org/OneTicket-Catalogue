@@ -7,14 +7,15 @@ import org.oneticket.catalogue.errors.MalformedRequestException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import org.springframework.stereotype.Component
+import org.springframework.transaction.annotation.Transactional
 import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 
 /**
  * Makes an unsafe POST idempotent with the `Idempotency-Key` header ([API-23]–[API-28]): the same key
- * replays the finished response instead of re-executing the use case, a key still in flight returns
- * 409, and a key that was finished with a different request returns 422.
+ * replays the finished response instead of re-executing the use case. Concurrent claims may wait
+ * for the first transaction; a key used with a different request returns 422.
  *
  * The store persists only the status code plus the response body ([SVC-19]); the headers needed to
  * rebuild a successful response (Location, ETag) travel inside that body as a JSON envelope, so a
@@ -49,8 +50,9 @@ class IdempotentPoster(
      * @throws MalformedRequestException the key is not a UUID
      * @throws IdempotencyKeyInUseException another request with this key is still running
      * @throws IdempotencyKeyReusedException this key was finished with a different request
-     * @throws ApiException a business failure from [execute], rethrown after it is stored for replay
+     * Business failures from [execute] are stored and returned as problem responses.
      */
+    @Transactional(noRollbackFor = [ApiException::class])
     fun run(key: String, uri: String, input: Any, execute: () -> Success): Response {
         requireUuid(key)
         val fingerprint = fingerprint(uri, json.writeValueAsString(input))
@@ -67,8 +69,9 @@ class IdempotentPoster(
             execute()
         } catch (ex: ApiException) {
             // A definitive failure: store it so a retry replays the same problem, not a re-run.
-            keys.finish(key, ex.statusCode.value(), envelope(ex.statusCode.value(), null, null, problem(ex)))
-            throw ex
+            val stored = envelope(ex.statusCode.value(), null, null, problem(ex))
+            keys.finish(key, ex.statusCode.value(), stored)
+            return restore(stored)
         }
         val content = json.writeValueAsString(success.resource)
         keys.finish(key, 201, envelope(201, success.location.toString(), success.etag, json.readTree(content)))
@@ -109,7 +112,7 @@ class IdempotentPoster(
 
     private fun requireUuid(key: String) {
         try {
-            UUID.fromString(key)
+            require(UUID.fromString(key).toString().equals(key, ignoreCase = true))
         } catch (ignored: IllegalArgumentException) {
             throw MalformedRequestException("Idempotency-Key must be a UUID.")
         }

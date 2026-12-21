@@ -2,14 +2,24 @@ package org.oneticket.catalogue.venues
 
 import org.oneticket.catalogue.domain.CountryCode
 import org.oneticket.catalogue.domain.Venue
+import org.oneticket.catalogue.domain.VenueId
+import org.oneticket.catalogue.domain.VenueCursor
+import org.oneticket.catalogue.domain.VenueSearch
 import org.oneticket.catalogue.errors.MalformedRequestException
+import org.oneticket.catalogue.errors.FieldError
+import org.oneticket.catalogue.errors.ValidationFailedException
 import org.oneticket.catalogue.events.etagOf
+import org.oneticket.catalogue.events.matchesIfNoneMatch
+import org.oneticket.catalogue.events.PUBLIC_READ_CACHE
 import org.oneticket.catalogue.service.IdempotentPoster
 import org.oneticket.catalogue.service.VenueService
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
@@ -31,6 +41,8 @@ data class VenueDto(
     val country: String,
     val timeZone: String
 )
+
+data class VenuePageDto(val items: List<VenueDto>, val nextCursor: String?, val limit: Int)
 
 fun Venue.toDto(): VenueDto = VenueDto(
     id = id.value,
@@ -64,9 +76,44 @@ data class VenueInputDto(
 @RequestMapping("/venues")
 class VenueController(private val service: VenueService, private val poster: IdempotentPoster) {
 
+    @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun list(
+        @RequestParam city: String?,
+        @RequestParam country: String?,
+        @RequestParam sort: String?,
+        @RequestParam limit: Int?,
+        @RequestParam cursor: String?
+    ): ResponseEntity<VenuePageDto> {
+        if (sort != null && sort !in setOf("name", "-name")) throw MalformedRequestException("sort must be name or -name.")
+        if (limit != null && limit < 1) throw MalformedRequestException("limit must be at least 1.")
+        val search = parsed { VenueSearch(city, country?.let(::CountryCode), sort == "-name") }
+        val after = cursor?.let {
+            VenueCursor.decode(it, search) ?: throw MalformedRequestException("cursor is not a nextCursor issued for this query.")
+        }
+        val page = service.list(search, after, limit)
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PUBLIC_READ_CACHE)
+            .body(VenuePageDto(page.items.map { it.toDto() }, page.next?.encode(search), page.limit))
+    }
+
+    @GetMapping("/{venueId}", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun get(
+        @PathVariable venueId: Long,
+        @RequestHeader(HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?
+    ): ResponseEntity<VenueDto> {
+        val found = service.get(parsed { VenueId(venueId) })
+        val etag = etagOf(found.version)
+        val headers = HttpHeaders()
+        headers.eTag = etag
+        headers.cacheControl = PUBLIC_READ_CACHE
+        if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.NOT_MODIFIED).headers(headers).build()
+        }
+        return ResponseEntity.ok().headers(headers).body(found.venue.toDto())
+    }
+
     /**
      * `createVenue`: public ([ADR-0002]); idempotent via `Idempotency-Key` ([API-23]) — a finished
-     * request replays its stored response, one still running answers 409, and the same key with a
+     * request replays its stored response. Concurrent requests can wait for completion, and the same key with a
      * different body answers 422 ([API-25]..[API-28]). The 201 points at the new resource and
      * carries its strong ETag ([API-17], [API-33]).
      */
@@ -78,8 +125,15 @@ class VenueController(private val service: VenueService, private val poster: Ide
         val created = service.create(
             name = input.name,
             city = input.city,
-            country = parsed { CountryCode(input.country) },
-            timeZone = parsed { ZoneId.of(input.timeZone) }
+            country = try {
+                CountryCode(input.country)
+            } catch (e: IllegalArgumentException) {
+                throw ValidationFailedException(listOf(FieldError("country", "INVALID_FORMAT", "Must be an ISO 3166-1 alpha-2 code.")))
+            },
+            timeZone = parsed {
+                require(input.timeZone in ZoneId.getAvailableZoneIds()) { "timeZone must be an IANA time zone identifier." }
+                ZoneId.of(input.timeZone)
+            }
         )
         IdempotentPoster.Success(
             resource = created.venue.toDto(),
