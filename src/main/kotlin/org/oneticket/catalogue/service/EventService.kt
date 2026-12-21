@@ -14,8 +14,11 @@ import org.oneticket.catalogue.domain.Venue
 import org.oneticket.catalogue.domain.VenueId
 import org.oneticket.catalogue.domain.VersionedEvent
 import org.oneticket.catalogue.errors.EventNotFoundException
+import org.oneticket.catalogue.errors.FieldError
+import org.oneticket.catalogue.errors.ValidationFailedException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
 
 @Service
 class EventService(private val events: EventRepository, private val props: CatalogueProps) {
@@ -36,4 +39,17 @@ class EventService(private val events: EventRepository, private val props: Catal
     /** One event; [EventNotFoundException] (404 EVENT_NOT_FOUND) when absent. */
     @Transactional(readOnly = true)
     fun get(id: EventId): VersionedEvent = events.find(id) ?: throw EventNotFoundException(id)
+
+    /**
+     * Creates an event at an existing venue. Cross-field invariant: [salesOpenAt] must not be later
+     * than [startsAt] ([SVC-11]); a violation is 422 VALIDATION_FAILED. The venue's existence is
+     * enforced by the store ([VenueNotFoundException], 422 VENUE_NOT_FOUND).
+     */
+    @Transactional
+    fun create(title: String, genre: String, startsAt: Instant, salesOpenAt: Instant, venueId: VenueId): VersionedEvent {
+        if (salesOpenAt.isAfter(startsAt)) {
+            throw ValidationFailedException(listOf(FieldError("salesOpenAt", "OUT_OF_RANGE", "Must be earlier than startsAt.")))
+        }
+        return events.save(title, genre, startsAt, salesOpenAt, venueId)
+    }
 }

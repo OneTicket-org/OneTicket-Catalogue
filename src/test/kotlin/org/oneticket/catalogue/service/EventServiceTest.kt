@@ -13,25 +13,43 @@ import org.oneticket.catalogue.domain.SortKey
 import org.oneticket.catalogue.domain.Venue
 import org.oneticket.catalogue.domain.VenueId
 import org.oneticket.catalogue.domain.VersionedEvent
+import org.oneticket.catalogue.errors.FieldError
+import org.oneticket.catalogue.errors.ValidationFailedException
+import org.springframework.http.ProblemDetail
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** Hand-written fake of the port ([SVC-16]): only the default order, enough for the paging logic. */
-private class InMemoryEventRepository(private val events: List<Event>) : EventRepository {
+private class InMemoryEventRepository(initial: List<Event>) : EventRepository {
+    private val stored = initial.toMutableList()
+    private val venue = initial.firstOrNull()?.venue
+    private var nextId = (initial.map { it.id.value }.maxOrNull() ?: 0L) + 1
     val requestedSizes = mutableListOf<Int>()
+    val created = mutableListOf<VersionedEvent>()
 
     override fun page(search: EventSearch, after: EventCursor?, size: Int): List<Event> {
         requestedSizes += size
-        return events.sortedWith(compareBy({ it.startsAt }, { it.id.value }))
+        return stored.sortedWith(compareBy({ it.startsAt }, { it.id.value }))
             .filter { after == null || (it.startsAt to it.id.value) > ((after.key as SortKey.StartsAt).value to after.id.value) }
             .take(size)
     }
 
-    override fun find(id: EventId): VersionedEvent? = events.firstOrNull { it.id == id }?.let { VersionedEvent(it, 0, 0) }
+    override fun find(id: EventId): VersionedEvent? = stored.firstOrNull { it.id == id }?.let { VersionedEvent(it, 0, 0) }
+
+    override fun save(title: String, genre: String, startsAt: Instant, salesOpenAt: Instant, venueId: VenueId): VersionedEvent {
+        requireNotNull(venue) { "the fake needs at least one seeded event to carry a venue" }
+        val event = Event(EventId(nextId++), title, genre, startsAt, salesOpenAt, venue)
+        stored += event
+        val versioned = VersionedEvent(event, 0, 0)
+        created += versioned
+        return versioned
+    }
 
     private operator fun Pair<Instant, Long>.compareTo(other: Pair<Instant, Long>): Int =
         compareValuesBy(this, other, { it.first }, { it.second })
@@ -76,5 +94,26 @@ class EventServiceTest {
         assertNull(EventCursor.decode(token, byTitle.copy(sort = EventSort.TITLE_DESC)))
         assertNull(EventCursor.decode(token, byTitle.copy(filters = EventFilters(title = "tos"))))
         assertNull(EventCursor.decode("%%%", byTitle))
+    }
+
+    @Test
+    fun `create stores the event when sales open at or before it starts`() {
+        val repo = InMemoryEventRepository(events)
+        val created = EventService(repo, props).create("Rigoletto", "Opera", Instant.parse("2029-10-01T19:00:00Z"), Instant.parse("2029-09-01T08:00:00Z"), VenueId(1))
+        assertEquals(listOf(6), repo.created.map { it.event.id.value })
+        assertSame(created, repo.created.single())
+    }
+
+    @Test
+    fun `create rejects sales opening after the event starts`() {
+        val repo = InMemoryEventRepository(events)
+        val service = EventService(repo, props)
+        val failure = runCatching {
+            service.create("Rigoletto", "Opera", Instant.parse("2029-10-01T19:00:00Z"), Instant.parse("2029-10-02T08:00:00Z"), VenueId(1))
+        }.exceptionOrNull() as ValidationFailedException
+        val errors = (failure.body as ProblemDetail).properties["errors"] as List<FieldError>
+        assertEquals(listOf("salesOpenAt"), errors.map { it.field })
+        assertEquals("OUT_OF_RANGE", errors.single().code)
+        assertEquals(emptyList(), repo.created)
     }
 }

@@ -8,7 +8,12 @@ import java.util.zip.CRC32
 
 // Domain types of the event list ([SVC-06], [SVC-11]): no JSON, no SQL.
 
-data class Venue(val id: VenueId, val name: String, val city: String, val country: CountryCode, val timeZone: ZoneId)
+data class Venue(val id: VenueId, val name: String, val city: String, val country: CountryCode, val timeZone: ZoneId) {
+    init {
+        requireLength("name", name, 200)
+        requireLength("city", city, 100)
+    }
+}
 
 data class Event(
     val id: EventId,
@@ -17,7 +22,18 @@ data class Event(
     val startsAt: Instant,
     val salesOpenAt: Instant,
     val venue: Venue
-)
+) {
+    init {
+        requireLength("title", title, 200)
+        requireLength("genre", genre, 50)
+        require(!salesOpenAt.isAfter(startsAt)) { "salesOpenAt must not be later than startsAt." }
+    }
+}
+
+private fun requireLength(name: String, value: String, max: Int) =
+    require(value.length in 1..max) { "$name must be 1 to $max characters long." }
+
+data class VersionedVenue(val venue: Venue, val version: Long)
 
 /**
  * An event as read on its own, with the row versions of the event and of its venue: the representation

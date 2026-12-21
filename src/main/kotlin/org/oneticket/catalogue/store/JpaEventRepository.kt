@@ -12,6 +12,7 @@ import org.oneticket.catalogue.domain.SortKey
 import org.oneticket.catalogue.domain.Venue
 import org.oneticket.catalogue.domain.VenueId
 import org.oneticket.catalogue.domain.VersionedEvent
+import org.oneticket.catalogue.errors.VenueNotFoundException
 import org.oneticket.catalogue.service.EventRepository
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -161,6 +162,35 @@ class JpaEventRepository(private val em: EntityManager) : EventRepository {
                 " from EventEntity e join e.venue v where e.id = :id",
             VersionedEventRow::class.java
         ).setParameter("id", id.value).resultList.firstOrNull()?.toDomain()
+
+    override fun save(
+        title: String,
+        genre: String,
+        startsAt: Instant,
+        salesOpenAt: Instant,
+        venueId: VenueId
+    ): VersionedEvent {
+        val venue = em.find(VenueEntity::class.java, venueId.value)
+            ?: throw VenueNotFoundException(venueId)
+        val entity = EventEntity(title, genre, startsAt, salesOpenAt, venue)
+        em.persist(entity)
+        val id = entity.id ?: error("id not assigned")
+        val created = Event(
+            id = EventId(id),
+            title = title,
+            genre = genre,
+            startsAt = startsAt,
+            salesOpenAt = salesOpenAt,
+            venue = Venue(
+                id = VenueId(venue.id ?: venueId.value),
+                name = venue.name,
+                city = venue.city,
+                country = CountryCode(venue.country),
+                timeZone = ZoneId.of(venue.timeZone)
+            )
+        )
+        return VersionedEvent(created, version = 0, venueVersion = venue.version)
+    }
 
     private fun likeEscaped(text: String): String =
         text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
