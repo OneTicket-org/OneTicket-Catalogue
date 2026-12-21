@@ -172,7 +172,7 @@ class JpaEventRepository(private val em: EntityManager) : EventRepository {
     ): VersionedEvent {
         val venue = em.find(VenueEntity::class.java, venueId.value)
             ?: throw VenueNotFoundException(venueId)
-        val entity = EventEntity(title, genre, startsAt, salesOpenAt, venue)
+        val entity = EventEntity(title = title, genre = genre, startsAt = startsAt, salesOpenAt = salesOpenAt, venue = venue)
         em.persist(entity)
         val id = entity.id ?: error("id not assigned")
         val created = Event(

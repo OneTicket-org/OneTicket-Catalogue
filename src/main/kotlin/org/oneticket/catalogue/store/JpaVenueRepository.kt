@@ -27,7 +27,7 @@ class JpaVenueRepository(private val em: EntityManager) : VenueRepository {
         }
 
     override fun save(name: String, city: String, country: CountryCode, timeZone: ZoneId): VersionedVenue {
-        val entity = VenueEntity(name, city, country.value, timeZone.id)
+        val entity = VenueEntity(name = name, city = city, country = country.value, timeZone = timeZone.id)
         em.persist(entity)
         val id = entity.id ?: error("id not assigned")
         return VersionedVenue(Venue(VenueId(id), name, city, country, timeZone), version = 0)

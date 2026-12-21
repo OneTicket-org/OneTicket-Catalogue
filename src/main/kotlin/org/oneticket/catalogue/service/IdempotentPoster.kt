@@ -67,7 +67,7 @@ class IdempotentPoster(
             execute()
         } catch (ex: ApiException) {
             // A definitive failure: store it so a retry replays the same problem, not a re-run.
-            keys.finish(key, ex.status.value(), envelope(ex.status.value(), null, null, problem(ex)))
+            keys.finish(key, ex.statusCode.value(), envelope(ex.statusCode.value(), null, null, problem(ex)))
             throw ex
         }
         val content = json.writeValueAsString(success.resource)

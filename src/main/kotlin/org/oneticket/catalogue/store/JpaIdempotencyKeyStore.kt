@@ -29,10 +29,10 @@ class JpaIdempotencyKeyStore(private val jdbc: NamedParameterJdbcTemplate) : Ide
     private val finishSql = "UPDATE idempotency_keys SET state = 'finished', status = :status, body = :body WHERE key = :key"
 
     override fun claim(key: String, fingerprint: String): ClaimOutcome? {
-        jdbc.update(cleanupSql)
+        jdbc.update(cleanupSql, emptyMap<String, Any>())
         val inserted = jdbc.update(insertSql, mapOf("key" to key, "fingerprint" to fingerprint))
         if (inserted == 1) return null
-        val row: KeyRow? = jdbc.query(lookupSql, mapOf("key" to key)) { rs, _ ->
+        val row = jdbc.query(lookupSql, mapOf("key" to key)) { rs, _ ->
             KeyRow(
                 state = rs.getString("state"),
                 status = rs.getInt("status"),
