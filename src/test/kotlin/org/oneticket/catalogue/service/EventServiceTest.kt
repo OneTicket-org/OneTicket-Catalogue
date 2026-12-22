@@ -15,7 +15,6 @@ import org.oneticket.catalogue.domain.VenueId
 import org.oneticket.catalogue.domain.VersionedEvent
 import org.oneticket.catalogue.errors.FieldError
 import org.oneticket.catalogue.errors.ValidationFailedException
-import org.springframework.http.ProblemDetail
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -100,7 +99,7 @@ class EventServiceTest {
     fun `create stores the event when sales open at or before it starts`() {
         val repo = InMemoryEventRepository(events)
         val created = EventService(repo, props).create("Rigoletto", "Opera", Instant.parse("2029-10-01T19:00:00Z"), Instant.parse("2029-09-01T08:00:00Z"), VenueId(1))
-        assertEquals(listOf(6), repo.created.map { it.event.id.value })
+        assertEquals(listOf(6L), repo.created.map { it.event.id.value })
         assertSame(created, repo.created.single())
     }
 
@@ -111,7 +110,7 @@ class EventServiceTest {
         val failure = runCatching {
             service.create("Rigoletto", "Opera", Instant.parse("2029-10-01T19:00:00Z"), Instant.parse("2029-10-02T08:00:00Z"), VenueId(1))
         }.exceptionOrNull() as ValidationFailedException
-        val errors = (failure.body as ProblemDetail).properties["errors"] as List<FieldError>
+        val errors = requireNotNull(failure.body.properties?.get("errors")) as List<FieldError>
         assertEquals(listOf("salesOpenAt"), errors.map { it.field })
         assertEquals("OUT_OF_RANGE", errors.single().code)
         assertEquals(emptyList(), repo.created)

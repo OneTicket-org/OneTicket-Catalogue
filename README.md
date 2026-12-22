@@ -9,14 +9,14 @@ The service uses Spring Boot datasource properties to connect to its own Postgre
 | Environment variable | Required | Local default | Purpose |
 | --- | --- | --- | --- |
 | `SERVER_PORT` | No | `8081` | HTTP port used by the Catalogue process. The local default avoids Keycloak, which publishes host port `8080`. |
-| `SPRING_DATASOURCE_URL` | No | `jdbc:postgresql://localhost:5433/catalogue_db` | JDBC URL for the Catalogue database. |
+| `SPRING_DATASOURCE_URL` | No | `jdbc:postgresql://localhost:5433/catalogue` | JDBC URL for the Catalogue database. |
 | `SPRING_DATASOURCE_USERNAME` | No | `catalogue` | PostgreSQL account used by Catalogue. |
 | `SPRING_DATASOURCE_PASSWORD` | Yes | None | Password for the Catalogue PostgreSQL account. Do not commit this value. |
 | `CATALOGUE_CORS_ALLOWED_ORIGINS` | No | `http://localhost:5173` | Comma-separated exact browser origins allowed to call the API (CORS). The default is the local web page. `*` is refused at boot. |
 
-Start PostgreSQL from the central `OneTicket-Main` Compose project before running Catalogue locally. Set `SPRING_DATASOURCE_PASSWORD` in the IntelliJ run configuration or in the shell environment. Its value should match `CATALOGUE_DB_PASSWORD` in the central, untracked `.env` file.
+Start PostgreSQL from the central `OneTicket-Main` Compose project before running Catalogue locally. The database publishes no host port in `compose.yaml`: add `ports: ["127.0.0.1:5433:5432"]` to `catalogue-db` in `compose.dev.yaml`, then run `docker compose -f compose.yaml -f compose.dev.yaml up -d catalogue-db`. Set `SPRING_DATASOURCE_PASSWORD` in the IntelliJ run configuration or in the shell environment. Its value should match `CATALOGUE_DB_PASSWORD` in the central, untracked `.env` file.
 
-Spring Boot does not load `.env` files automatically. When Catalogue is added as a service to the central Compose project, Compose must explicitly pass the values from its `.env` file to the Catalogue container. Inside Compose, the JDBC URL must use the Compose service name and container port, for example `jdbc:postgresql://postgres:5432/catalogue_db`, rather than the host-local URL above.
+Spring Boot does not load `.env` files automatically. When Catalogue is added as a service to the central Compose project, Compose must explicitly pass the values from its `.env` file to the Catalogue container. Inside Compose, the JDBC URL must use the Compose service name and container port, for example `jdbc:postgresql://catalogue-db:5432/catalogue`, rather than the host-local URL above.
 
 Containers have separate network namespaces, so different services may listen on the same internal port. Only host-published ports need to be unique. For example, a container may listen on `8080` while Compose publishes it as `8081:8080`; `SERVER_PORT` controls the port Spring listens on inside that container.
 
