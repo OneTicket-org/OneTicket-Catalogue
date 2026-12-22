@@ -118,6 +118,39 @@ class EventServiceTest {
     }
 
     @Test
+    fun `a cursor for the longest non-Latin title is accepted back`() {
+        val byTitle = EventSearch(EventFilters(), EventSort.TITLE)
+        val cursor = EventCursor(SortKey.Title("\u6f14".repeat(200)), EventId(Long.MAX_VALUE))
+        assertEquals(cursor, EventCursor.decode(cursor.encode(byTitle), byTitle))
+    }
+
+    @Test
+    fun `an absent filter and the text null give different cursor fingerprints`() {
+        assertTrue(EventFilters().fingerprint() != EventFilters(title = "null").fingerprint())
+    }
+
+    @Test
+    fun `create rejects times that differ only below the stored precision`() {
+        val repo = InMemoryEventRepository(events)
+        val salesOpen = Instant.parse("2029-10-01T19:00:00Z")
+        val failure = runCatching {
+            EventService(repo, props).create("Event", "Opera", salesOpen.plusNanos(100), salesOpen, VenueId(1))
+        }.exceptionOrNull()
+        assertTrue(failure is ValidationFailedException)
+        assertTrue(repo.created.isEmpty())
+    }
+
+    @Test
+    fun `create rejects times the database cannot hold`() {
+        val repo = InMemoryEventRepository(events)
+        val failure = runCatching {
+            EventService(repo, props).create("Event", "Opera", Instant.MAX, Instant.parse("2029-06-01T08:00:00Z"), VenueId(1))
+        }.exceptionOrNull()
+        assertTrue(failure is ValidationFailedException)
+        assertTrue(repo.created.isEmpty())
+    }
+
+    @Test
     fun `create rejects simultaneous sales opening and event start`() {
         val repo = InMemoryEventRepository(events)
         val time = Instant.parse("2029-10-01T19:00:00Z")

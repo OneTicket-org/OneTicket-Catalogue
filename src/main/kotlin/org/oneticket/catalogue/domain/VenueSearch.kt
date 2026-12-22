@@ -5,7 +5,7 @@ import java.util.Base64
 
 data class VenueSearch(val city: String? = null, val country: CountryCode? = null, val descending: Boolean = false) {
     init {
-        require(city == null || city.length in 1..100) { "city must be 1 to 100 characters long." }
+        requireFilterText("city", city, 100)
     }
 
     internal fun fingerprint(): String = EventFilters(city = city, country = country).fingerprint()
@@ -19,7 +19,7 @@ data class VenueCursor(val name: String?, val id: VenueId) {
 
     companion object {
         fun decode(token: String, search: VenueSearch): VenueCursor? {
-            if (token.length > 512) return null
+            if (token.length > EventCursor.MAX_TOKEN_LENGTH) return null
             val payload = runCatching { String(Base64.getUrlDecoder().decode(token), UTF_8) }.getOrNull() ?: return null
             val parts = payload.split("|")
             if (parts.size != 3 || parts[0] != search.descending.toString() || parts[1] != search.fingerprint()) return null

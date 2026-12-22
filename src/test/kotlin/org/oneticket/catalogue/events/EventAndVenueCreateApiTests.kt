@@ -342,6 +342,30 @@ class EventAndVenueCreateApiTests {
     }
 
     @Test
+    fun `missing or null fields are a 422 naming each field`() {
+        val response = post("/api/v1/events", UUID.randomUUID().toString(), """{"title":null,"genre":"Opera"}""")
+        assertEquals(422, response.statusCode(), response.body())
+        val errors = json.readTree(response.body())["errors"]
+        assertEquals(
+            setOf("title", "startsAt", "salesOpenAt", "venueId"),
+            errors.iterator().asSequence().map { it["field"].asText() }.toSet()
+        )
+        errors.iterator().asSequence().forEach { assertEquals("REQUIRED", it["code"].asText()) }
+    }
+
+    @Test
+    fun `text and times the database cannot hold are rejected, not a 500`() {
+        val venue = post("/api/v1/venues", UUID.randomUUID().toString(), """{"name":"A\u0000B","city":"Milano","country":"IT","timeZone":"Europe/Rome"}""")
+        assertEquals(422, venue.statusCode(), venue.body())
+        val event = post("/api/v1/events", UUID.randomUUID().toString(), """{"title":"Event","genre":"Opera","startsAt":"+999999-01-01T00:00:00Z","salesOpenAt":"2029-06-01T08:00:00Z","venueId":1}""")
+        assertEquals(422, event.statusCode(), event.body())
+        listOf("/api/v1/events?title=%00", "/api/v1/venues?city=%00", "/api/v1/events?fromDate=%2B999999-01-01T00:00:00Z").forEach { path ->
+            val read = client.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).GET().build(), BodyHandlers.ofString())
+            assertEquals(400, read.statusCode(), path)
+        }
+    }
+
+    @Test
     fun `business failures are replayed with the same problem body`() {
         val key = UUID.randomUUID().toString()
         val payload = """{"title":"Event","genre":"Opera","startsAt":"2029-09-01T19:00:00Z","salesOpenAt":"2029-06-01T08:00:00Z","venueId":999}"""
@@ -350,6 +374,7 @@ class EventAndVenueCreateApiTests {
         assertEquals(422, first.statusCode(), first.body())
         assertEquals(422, second.statusCode(), second.body())
         assertEquals(first.body(), second.body())
+        assertEquals("/api/v1/events", json.readTree(second.body())["instance"].asText())
         assertTrue(second.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json"))
     }
 }

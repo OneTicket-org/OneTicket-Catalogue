@@ -1,6 +1,6 @@
 # OneTicket-Catalogue
 
-Catalogue service of the OneTicket platform: owns venue and event data and serves it read-only under `/api/v1`.
+Catalogue service of the OneTicket platform: owns venue and event data; serves reads and idempotent creation under `/api/v1`.
 
 Full project documentation (architecture, other services, conventions) lives in the main repository:
 https://github.com/OneTicket-org/OneTicket-Main

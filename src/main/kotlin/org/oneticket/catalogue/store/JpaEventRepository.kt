@@ -3,11 +3,8 @@ package org.oneticket.catalogue.store
 import org.oneticket.catalogue.domain.CountryCode
 import org.oneticket.catalogue.domain.Event
 import org.oneticket.catalogue.domain.EventCursor
-import org.oneticket.catalogue.domain.EventFilters
 import org.oneticket.catalogue.domain.EventId
-import org.oneticket.catalogue.domain.EventPage
 import org.oneticket.catalogue.domain.EventSearch
-import org.oneticket.catalogue.domain.EventSort
 import org.oneticket.catalogue.domain.SortKey
 import org.oneticket.catalogue.domain.Venue
 import org.oneticket.catalogue.domain.VenueId

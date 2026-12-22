@@ -8,7 +8,6 @@ import org.oneticket.catalogue.domain.EventId
 import org.oneticket.catalogue.domain.EventPage
 import org.oneticket.catalogue.domain.EventSearch
 import org.oneticket.catalogue.domain.EventSort
-import org.oneticket.catalogue.domain.SortKey
 import org.oneticket.catalogue.domain.Venue
 import org.oneticket.catalogue.domain.VenueId
 import org.oneticket.catalogue.errors.MalformedRequestException
@@ -30,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.Size
 import java.net.URI
@@ -52,22 +52,25 @@ data class EventPageDto(val items: List<EventDto>, val nextCursor: String?, val 
 
 /**
  * `createEvent` body ([API-23]). Times carry an explicit offset ([API-05]); `venueId` references an
- * existing venue (a missing one is a 422, not a validation failure of this body).
+ * existing venue (a missing one is a 422, not a validation failure of this body). Properties are
+ * nullable so that an absent field is reported by validation (422), not as an unparseable body (400).
  */
 data class EventInputDto(
     @field:NotBlank
     @field:Size(min = 1, max = 200)
-    val title: String,
+    @field:Pattern(regexp = NO_NUL, message = NO_NUL_MESSAGE)
+    val title: String?,
     @field:NotBlank
     @field:Size(min = 1, max = 50)
-    val genre: String,
+    @field:Pattern(regexp = NO_NUL, message = NO_NUL_MESSAGE)
+    val genre: String?,
     @field:NotNull
-    val startsAt: OffsetDateTime,
+    val startsAt: OffsetDateTime?,
     @field:NotNull
-    val salesOpenAt: OffsetDateTime,
+    val salesOpenAt: OffsetDateTime?,
     @field:NotNull
     @field:Positive
-    val venueId: Long
+    val venueId: Long?
 )
 
 /**
@@ -165,11 +168,11 @@ class EventController(private val service: EventService, private val poster: Ide
         @RequestBody @Valid input: EventInputDto
     ): ResponseEntity<ByteArray> = poster.run(key, "/events", input) {
         val created = service.create(
-            title = input.title,
-            genre = input.genre,
-            startsAt = input.startsAt.toInstant(),
-            salesOpenAt = input.salesOpenAt.toInstant(),
-            venueId = parsed { VenueId(input.venueId) }
+            title = requireNotNull(input.title),
+            genre = requireNotNull(input.genre),
+            startsAt = requireNotNull(input.startsAt).toInstant(),
+            salesOpenAt = requireNotNull(input.salesOpenAt).toInstant(),
+            venueId = parsed { VenueId(requireNotNull(input.venueId)) }
         )
         IdempotentPoster.Success(
             resource = created.event.toDto(),
@@ -177,25 +180,5 @@ class EventController(private val service: EventService, private val poster: Ide
             etag = eventEtagOf(0, created.venueVersion)
         )
     }
-        .let(::postResponse)
-
-    /** Domain constructors validate with `require`; at the HTTP boundary that is the client's mistake. */
-    private fun <T> parsed(build: () -> T): T =
-        try {
-            build()
-        } catch (e: IllegalArgumentException) {
-            throw MalformedRequestException(e.message ?: "Invalid query parameter.")
-        }
-
-    /** Idempotent responses replay stored bytes verbatim ([API-26]); a fresh 201 carries `Location` and the ETag. */
-    private fun postResponse(response: IdempotentPoster.Response): ResponseEntity<ByteArray> {
-        val headers = HttpHeaders()
-        response.location?.let { headers.location = it }
-        response.etag?.let { headers.eTag = it }
-        return ResponseEntity
-            .status(response.status)
-            .headers(headers)
-            .contentType(MediaType.parseMediaType(response.contentType))
-            .body(response.body)
-    }
+        .toResponseEntity()
 }

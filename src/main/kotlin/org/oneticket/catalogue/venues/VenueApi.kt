@@ -8,12 +8,17 @@ import org.oneticket.catalogue.domain.VenueSearch
 import org.oneticket.catalogue.errors.MalformedRequestException
 import org.oneticket.catalogue.errors.FieldError
 import org.oneticket.catalogue.errors.ValidationFailedException
+import org.oneticket.catalogue.events.NO_NUL
+import org.oneticket.catalogue.events.NO_NUL_MESSAGE
 import org.oneticket.catalogue.events.etagOf
+import org.oneticket.catalogue.events.parsed
+import org.oneticket.catalogue.events.toResponseEntity
 import org.oneticket.catalogue.events.matchesIfNoneMatch
 import org.oneticket.catalogue.events.PUBLIC_READ_CACHE
 import org.oneticket.catalogue.service.IdempotentPoster
 import org.oneticket.catalogue.service.VenueService
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.PostMapping
@@ -54,21 +59,24 @@ fun Venue.toDto(): VenueDto = VenueDto(
 
 /**
  * `createVenue` body ([API-23]). `country` is an ISO 3166-1 alpha-2 code ([API-54]); `timeZone` a
- * valid IANA region name.
+ * valid IANA region name. Properties are nullable so that an absent field is reported by validation
+ * (422), not as an unparseable body (400).
  */
 data class VenueInputDto(
     @field:NotBlank
     @field:Size(min = 1, max = 200)
-    val name: String,
+    @field:Pattern(regexp = NO_NUL, message = NO_NUL_MESSAGE)
+    val name: String?,
     @field:NotBlank
     @field:Size(min = 1, max = 100)
-    val city: String,
+    @field:Pattern(regexp = NO_NUL, message = NO_NUL_MESSAGE)
+    val city: String?,
     @field:NotNull
     @field:Pattern(regexp = "^[A-Z]{2}\$", message = "Must be an ISO 3166-1 alpha-2 code.")
-    val country: String,
+    val country: String?,
     @field:NotBlank
     @field:Size(min = 1, max = 64)
-    val timeZone: String
+    val timeZone: String?
 )
 
 /** Venue endpoints; `/api/v1` is mounted once by `WebConfig` ([API-10]). Thin handlers ([SVC-02]). */
@@ -106,7 +114,7 @@ class VenueController(private val service: VenueService, private val poster: Ide
         headers.eTag = etag
         headers.cacheControl = PUBLIC_READ_CACHE
         if (matchesIfNoneMatch(ifNoneMatch, etag)) {
-            return ResponseEntity.status(org.springframework.http.HttpStatus.NOT_MODIFIED).headers(headers).build()
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED).headers(headers).build()
         }
         return ResponseEntity.ok().headers(headers).body(found.venue.toDto())
     }
@@ -123,16 +131,17 @@ class VenueController(private val service: VenueService, private val poster: Ide
         @RequestBody @Valid input: VenueInputDto
     ): ResponseEntity<ByteArray> = poster.run(key, "/venues", input) {
         val created = service.create(
-            name = input.name,
-            city = input.city,
+            name = requireNotNull(input.name),
+            city = requireNotNull(input.city),
             country = try {
-                CountryCode(input.country)
+                CountryCode(requireNotNull(input.country))
             } catch (e: IllegalArgumentException) {
                 throw ValidationFailedException(listOf(FieldError("country", "INVALID_FORMAT", "Must be an ISO 3166-1 alpha-2 code.")))
             },
             timeZone = parsed {
-                require(input.timeZone in ZoneId.getAvailableZoneIds()) { "timeZone must be an IANA time zone identifier." }
-                ZoneId.of(input.timeZone)
+                val zone = requireNotNull(input.timeZone)
+                require(zone in ZoneId.getAvailableZoneIds()) { "timeZone must be an IANA time zone identifier." }
+                ZoneId.of(zone)
             }
         )
         IdempotentPoster.Success(
@@ -141,25 +150,5 @@ class VenueController(private val service: VenueService, private val poster: Ide
             etag = etagOf(0)
         )
     }
-        .let(::postResponse)
-
-    /** Domain constructors validate with `require`; at the HTTP boundary that is the client's mistake. */
-    private fun <T> parsed(build: () -> T): T =
-        try {
-            build()
-        } catch (e: IllegalArgumentException) {
-            throw MalformedRequestException(e.message ?: "Invalid value.")
-        }
-
-    /** Idempotent responses replay stored bytes verbatim ([API-26]); a fresh 201 carries `Location` and the ETag. */
-    private fun postResponse(response: IdempotentPoster.Response): ResponseEntity<ByteArray> {
-        val headers = HttpHeaders()
-        response.location?.let { headers.location = it }
-        response.etag?.let { headers.eTag = it }
-        return ResponseEntity
-            .status(response.status)
-            .headers(headers)
-            .contentType(MediaType.parseMediaType(response.contentType))
-            .body(response.body)
-    }
+        .toResponseEntity()
 }

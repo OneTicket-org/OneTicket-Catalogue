@@ -29,11 +29,11 @@ $env:SPRING_DATASOURCE_PASSWORD = "<value of CATALOGUE_DB_PASSWORD from OneTicke
 
 ## Database schema
 
-Flyway applies the migrations in `src/main/resources/db/migration` at start-up (`V1__venues_events.sql` creates `venues` and `events`); Hibernate only validates the schema.
+Flyway applies the migrations in `src/main/resources/db/migration` at start-up (`V1__venues_events.sql` creates `venues` and `events`, `V2__idempotency_keys.sql` the idempotency key store, `V3__keyset_indexes_and_event_times.sql` adds indexes and the sales-before-start check); Hibernate only validates the schema.
 
 ## API
 
-Every route is under `/api/v1`; the contract is [`docs/catalogue_api.yaml`](docs/catalogue_api.yaml). The tests fail if a served route is missing from it, or if an operation lacks an `operationId` or a parameter/schema lacks a description. Errors are `application/problem+json` with a stable `code`.
+Every route is under `/api/v1`; the contract is [`docs/catalogue_api.yaml`](docs/catalogue_api.yaml). The tests fail if a served route is missing from it, or if an operation lacks an `operationId` or a parameter/schema lacks a description. Errors are `application/problem+json` with a stable `code`. A body with a missing, `null` or invalid field answers `422 VALIDATION_FAILED`; unparseable JSON, unknown fields and wrong JSON types answer `400 MALFORMED_REQUEST`. Event times must fall between years 0001 and 9999 and are stored with microsecond precision.
 
 | Method and path | Auth | Description |
 | --- | --- | --- |

@@ -60,16 +60,16 @@ class IdempotentPoster(
             ClaimOutcome.KeyInUse -> throw IdempotencyKeyInUseException()
             ClaimOutcome.KeyReused -> throw IdempotencyKeyReusedException()
             is ClaimOutcome.Replay -> restore(claim.body)
-            null -> fresh(key, execute)
+            null -> fresh(key, uri, execute)
         }
     }
 
-    private fun fresh(key: String, execute: () -> Success): Response {
+    private fun fresh(key: String, uri: String, execute: () -> Success): Response {
         val success = try {
             execute()
         } catch (ex: ApiException) {
             // A definitive failure: store it so a retry replays the same problem, not a re-run.
-            val stored = envelope(ex.statusCode.value(), null, null, problem(ex))
+            val stored = envelope(ex.statusCode.value(), null, null, problem(ex, uri))
             keys.finish(key, ex.statusCode.value(), stored)
             return restore(stored)
         }
@@ -108,7 +108,11 @@ class IdempotentPoster(
     private fun envelope(status: Int, location: String?, etag: String?, body: JsonNode): String =
         json.writeValueAsString(Envelope(status, location, etag, body))
 
-    private fun problem(ex: ApiException): JsonNode = json.readTree(json.writeValueAsString(ex.body))
+    /** The problem document as the advice would send it, `instance` included ([OPS-12]). */
+    private fun problem(ex: ApiException, uri: String): JsonNode {
+        ex.body.instance = URI.create("$API_PREFIX$uri")
+        return json.readTree(json.writeValueAsString(ex.body))
+    }
 
     private fun requireUuid(key: String) {
         try {
@@ -124,6 +128,7 @@ class IdempotentPoster(
             .joinToString("") { "%02x".format(it) }
 
     companion object {
+        private const val API_PREFIX = "/api/v1"
         private const val JSON = "application/json"
         private const val PROBLEM_JSON = "application/problem+json"
     }
