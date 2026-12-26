@@ -24,6 +24,21 @@ interface EventRepository {
 
     /** Creates an event at an existing venue; the new event with its row versions, for the 201 body and ETag. */
     fun save(title: String, genre: String, startsAt: Instant, salesOpenAt: Instant, venueId: VenueId): VersionedEvent
+
+    /**
+     * Like [find], but locks the event until the transaction ends, so that concurrent writes are
+     * serialised and each one checks its preconditions against the state it is going to change.
+     */
+    fun findForUpdate(id: EventId): VersionedEvent?
+
+    /**
+     * Overwrites the event locked by [findForUpdate]; the result carries the new row version.
+     * A missing venue is a [org.oneticket.catalogue.errors.VenueNotFoundException].
+     */
+    fun update(id: EventId, title: String, genre: String, startsAt: Instant, salesOpenAt: Instant, venueId: VenueId): VersionedEvent
+
+    /** Deletes the event locked by [findForUpdate]. */
+    fun delete(id: EventId)
 }
 
 /** Port of the venue store ([SVC-13]); answers in domain types only ([SVC-05]). */

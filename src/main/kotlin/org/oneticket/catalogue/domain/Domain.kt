@@ -6,7 +6,7 @@ import java.time.ZoneId
 import java.util.Base64
 import java.util.zip.CRC32
 
-// Domain types of the event list ([SVC-06], [SVC-11]): no JSON, no SQL.
+// Domain types of venues and events ([SVC-06], [SVC-11]): no JSON, no SQL.
 
 data class Venue(val id: VenueId, val name: String, val city: String, val country: CountryCode, val timeZone: ZoneId) {
     init {
@@ -32,6 +32,15 @@ data class Event(
 
 private fun requireLength(name: String, value: String, max: Int) =
     require(value.length in 1..max) { "$name must be 1 to $max characters long." }
+
+/** The fields a write changes on an existing event; null keeps the current value. */
+data class EventChanges(
+    val title: String? = null,
+    val genre: String? = null,
+    val startsAt: Instant? = null,
+    val salesOpenAt: Instant? = null,
+    val venueId: VenueId? = null
+)
 
 data class VersionedVenue(val venue: Venue, val version: Long)
 

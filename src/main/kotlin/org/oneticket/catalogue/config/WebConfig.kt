@@ -16,12 +16,11 @@ class WebConfig(private val props: CatalogueProps) : WebMvcConfigurer {
         configurer.addPathPrefix("/api/v1", HandlerTypePredicate.forAnnotation(RestController::class.java))
     }
 
-    // Public reads (GET/HEAD) and creations (POST): unsafe POSTs are allowed cross-origin with an
-    // `Idempotency-Key` ([API-45]); the API reads no cookies ([API-44]).
+    // Every method the API serves ([API-45]); the API reads no cookies ([API-44]).
     override fun addCorsMappings(registry: CorsRegistry) {
         registry.addMapping("/api/**")
             .allowedOrigins(*props.cors.allowedOrigins.toTypedArray())
-            .allowedMethods("GET", "HEAD", "POST")
+            .allowedMethods("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
             .allowedHeaders("Authorization", "Content-Type", "Idempotency-Key", "If-Match", "If-None-Match", "X-Request-Id")
             .exposedHeaders("ETag", "Location", "Retry-After", "X-Request-Id")
             .allowCredentials(false)

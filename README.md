@@ -42,7 +42,12 @@ Every route is under `/api/v1`; the contract is [`docs/catalogue_api.yaml`](docs
 | `GET /api/v1/events` | Public | One page of events `{items, nextCursor, limit}`, with `Cache-Control: public, max-age=300`. |
 | `GET /api/v1/events/{eventId}` | Public | One event, with `Cache-Control: public, max-age=300` and a strong `ETag` (`"v{event version}-{venue version}"`); `If-None-Match` answers `304` while the ETag matches. Unknown id: `404 EVENT_NOT_FOUND`. |
 | `POST /api/v1/events` | Public | Creates an event at an existing venue; requires `Idempotency-Key` header (UUID). Returns `201 Created` with `Location` and `ETag`. Validation: `salesOpenAt` must precede `startsAt` (422 `VALIDATION_FAILED`), valid `venueId` required (422 `VENUE_NOT_FOUND`). |
+| `PUT /api/v1/events/{eventId}` | Public | Replaces the whole event; every field required. Returns `200` with the event and its new `ETag`. |
+| `PATCH /api/v1/events/{eventId}` | Public | JSON Merge Patch (`Content-Type: application/merge-patch+json`); absent fields are kept, `null` or an empty patch answers `422`. Returns `200` with the new `ETag`. |
+| `DELETE /api/v1/events/{eventId}` | Public | Deletes the event: `204`, then `404` when repeated. |
 | `POST /api/v1/venues` | Public | Creates a venue; requires `Idempotency-Key` header (UUID). Returns `201 Created` with `Location` and `ETag: "v0"`. Validation: `country` must be ISO 3166-1 alpha-2 (422 `VALIDATION_FAILED`), `timeZone` must be a valid IANA zone (400 `MALFORMED_REQUEST`). |
+
+`PUT`, `PATCH` and `DELETE` on an event work only before its sales open (`409 SALES_OPEN` afterwards). `If-Match` is optional: when sent and no longer current, the answer is `412 EVENT_VERSION_MISMATCH`. Authentication is not implemented yet, so the organizer role and event ownership required by the contract are not enforced.
 
 `GET /api/v1/events` query parameters, all optional:
 

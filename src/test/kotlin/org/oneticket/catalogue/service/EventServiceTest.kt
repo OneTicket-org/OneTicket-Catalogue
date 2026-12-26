@@ -3,6 +3,9 @@ package org.oneticket.catalogue.service
 import org.oneticket.catalogue.config.CatalogueProps
 import org.oneticket.catalogue.domain.CountryCode
 import org.oneticket.catalogue.domain.Event
+import org.oneticket.catalogue.domain.EventChanges
+import org.oneticket.catalogue.errors.EventVersionMismatchException
+import org.oneticket.catalogue.errors.SalesOpenException
 import org.oneticket.catalogue.domain.EventCursor
 import org.oneticket.catalogue.domain.EventFilters
 import org.oneticket.catalogue.domain.EventId
@@ -15,11 +18,14 @@ import org.oneticket.catalogue.domain.VenueId
 import org.oneticket.catalogue.domain.VersionedEvent
 import org.oneticket.catalogue.errors.FieldError
 import org.oneticket.catalogue.errors.ValidationFailedException
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -50,6 +56,18 @@ private class InMemoryEventRepository(initial: List<Event>) : EventRepository {
         return versioned
     }
 
+    override fun findForUpdate(id: EventId): VersionedEvent? = find(id)
+
+    override fun update(id: EventId, title: String, genre: String, startsAt: Instant, salesOpenAt: Instant, venueId: VenueId): VersionedEvent {
+        val index = stored.indexOfFirst { it.id == id }
+        stored[index] = stored[index].copy(title = title, genre = genre, startsAt = startsAt, salesOpenAt = salesOpenAt)
+        return VersionedEvent(stored[index], 1, 0)
+    }
+
+    override fun delete(id: EventId) {
+        stored.removeIf { it.id == id }
+    }
+
     private operator fun Pair<Instant, Long>.compareTo(other: Pair<Instant, Long>): Int =
         compareValuesBy(this, other, { it.first }, { it.second })
 }
@@ -62,11 +80,15 @@ class EventServiceTest {
     }
     private val props = CatalogueProps(CatalogueProps.Pagination(2, 3), CatalogueProps.Cors(emptyList(), Duration.ZERO))
     private val search = EventSearch(EventFilters(), EventSort.DEFAULT)
+    private val salesOpenAt = Instant.parse("2029-06-01T08:00:00Z")
+    private val clock = clockAt(salesOpenAt.minusSeconds(1))
+
+    private fun clockAt(instant: Instant): Clock = Clock.fixed(instant, ZoneOffset.UTC)
 
     @Test
     fun `reads one extra row to decide whether a next page exists`() {
         val repo = InMemoryEventRepository(events)
-        val page = EventService(repo, props).list(search, null, null)
+        val page = EventService(repo, props, clock).list(search, null, null)
         assertEquals(listOf(1L, 2L), page.items.map { it.id.value })
         assertEquals(2, page.limit)
         assertEquals(listOf(3), repo.requestedSizes)
@@ -75,7 +97,7 @@ class EventServiceTest {
 
     @Test
     fun `the last page has no cursor and the limit is clamped`() {
-        val service = EventService(InMemoryEventRepository(events), props)
+        val service = EventService(InMemoryEventRepository(events), props, clock)
         val first = service.list(search, null, 100)
         assertEquals(3, first.limit)
         val last = service.list(search, first.next, 100)
@@ -98,7 +120,7 @@ class EventServiceTest {
     @Test
     fun `create stores the event when sales open at or before it starts`() {
         val repo = InMemoryEventRepository(events)
-        val created = EventService(repo, props).create("Rigoletto", "Opera", Instant.parse("2029-10-01T19:00:00Z"), Instant.parse("2029-09-01T08:00:00Z"), VenueId(1))
+        val created = EventService(repo, props, clock).create("Rigoletto", "Opera", Instant.parse("2029-10-01T19:00:00Z"), Instant.parse("2029-09-01T08:00:00Z"), VenueId(1))
         assertEquals(listOf(6L), repo.created.map { it.event.id.value })
         assertSame(created, repo.created.single())
     }
@@ -106,7 +128,7 @@ class EventServiceTest {
     @Test
     fun `create rejects sales opening after the event starts`() {
         val repo = InMemoryEventRepository(events)
-        val service = EventService(repo, props)
+        val service = EventService(repo, props, clock)
         val failure = runCatching {
             service.create("Rigoletto", "Opera", Instant.parse("2029-10-01T19:00:00Z"), Instant.parse("2029-10-02T08:00:00Z"), VenueId(1))
         }.exceptionOrNull() as ValidationFailedException
@@ -133,7 +155,7 @@ class EventServiceTest {
         val repo = InMemoryEventRepository(events)
         val salesOpen = Instant.parse("2029-10-01T19:00:00Z")
         val failure = runCatching {
-            EventService(repo, props).create("Event", "Opera", salesOpen.plusNanos(100), salesOpen, VenueId(1))
+            EventService(repo, props, clock).create("Event", "Opera", salesOpen.plusNanos(100), salesOpen, VenueId(1))
         }.exceptionOrNull()
         assertTrue(failure is ValidationFailedException)
         assertTrue(repo.created.isEmpty())
@@ -143,7 +165,7 @@ class EventServiceTest {
     fun `create rejects times the database cannot hold`() {
         val repo = InMemoryEventRepository(events)
         val failure = runCatching {
-            EventService(repo, props).create("Event", "Opera", Instant.MAX, Instant.parse("2029-06-01T08:00:00Z"), VenueId(1))
+            EventService(repo, props, clock).create("Event", "Opera", Instant.MAX, Instant.parse("2029-06-01T08:00:00Z"), VenueId(1))
         }.exceptionOrNull()
         assertTrue(failure is ValidationFailedException)
         assertTrue(repo.created.isEmpty())
@@ -153,8 +175,33 @@ class EventServiceTest {
     fun `create rejects simultaneous sales opening and event start`() {
         val repo = InMemoryEventRepository(events)
         val time = Instant.parse("2029-10-01T19:00:00Z")
-        val failure = runCatching { EventService(repo, props).create("Event", "Opera", time, time, VenueId(1)) }.exceptionOrNull()
+        val failure = runCatching { EventService(repo, props, clock).create("Event", "Opera", time, time, VenueId(1)) }.exceptionOrNull()
         assertTrue(failure is ValidationFailedException)
         assertTrue(repo.created.isEmpty())
+    }
+
+    // Boundary times with a fixed clock ([STY-81]).
+    @Test
+    fun `an event can be changed until the instant its sales open`() {
+        val repo = InMemoryEventRepository(events)
+        val updated = EventService(repo, props, clock).update(EventId(1), EventChanges(title = "New")) { true }
+        assertEquals("New", updated.event.title)
+        assertEquals("Opera", updated.event.genre)
+
+        val atOpening = EventService(repo, props, clockAt(salesOpenAt))
+        assertFailsWith<SalesOpenException> { atOpening.update(EventId(1), EventChanges(title = "Late")) { true } }
+        assertFailsWith<SalesOpenException> { atOpening.delete(EventId(1)) { true } }
+        assertEquals("New", requireNotNull(repo.find(EventId(1))).event.title)
+    }
+
+    @Test
+    fun `a failed precondition or an invalid result writes nothing`() {
+        val repo = InMemoryEventRepository(events)
+        val service = EventService(repo, props, clock)
+        assertFailsWith<EventVersionMismatchException> { service.delete(EventId(1)) { false } }
+        assertFailsWith<ValidationFailedException> {
+            service.update(EventId(1), EventChanges(startsAt = salesOpenAt)) { true }
+        }
+        assertEquals(events[0], requireNotNull(repo.find(EventId(1))).event)
     }
 }

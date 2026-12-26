@@ -1,6 +1,10 @@
 package org.oneticket.catalogue.events
 
 import org.oneticket.catalogue.domain.CountryCode
+import org.oneticket.catalogue.errors.ValidationFailedException
+import org.oneticket.catalogue.errors.FieldError
+import org.oneticket.catalogue.domain.VersionedEvent
+import org.oneticket.catalogue.domain.EventChanges
 import org.oneticket.catalogue.domain.Event
 import org.oneticket.catalogue.domain.EventCursor
 import org.oneticket.catalogue.domain.EventFilters
@@ -19,6 +23,9 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.PatchMapping
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -50,8 +57,10 @@ data class EventDto(
 
 data class EventPageDto(val items: List<EventDto>, val nextCursor: String?, val limit: Int)
 
+private const val MERGE_PATCH_JSON = "application/merge-patch+json"
+
 /**
- * `createEvent` body ([API-23]). Times carry an explicit offset ([API-05]); `venueId` references an
+ * `createEvent` and `replaceEvent` body ([API-15], [API-23]). Times carry an explicit offset ([API-05]); `venueId` references an
  * existing venue (a missing one is a 422, not a validation failure of this body). Properties are
  * nullable so that an absent field is reported by validation (422), not as an unparseable body (400).
  */
@@ -72,6 +81,80 @@ data class EventInputDto(
     @field:Positive
     val venueId: Long?
 )
+
+/**
+ * `updateEvent` body: a JSON Merge Patch ([API-15]). Absent and `null` differ ([API-53]): Jackson calls
+ * a setter only for a property that is in the document, so [present] records which ones were sent.
+ * Unknown fields and type coercion are refused by the shared mapper ([API-51], [API-52]).
+ */
+class EventPatchDto {
+    private val present = linkedSetOf<String>()
+
+    @field:Size(max = 200)
+    @field:Pattern(regexp = NO_NUL, message = NO_NUL_MESSAGE)
+    var title: String? = null
+        set(value) {
+            field = value
+            present += "title"
+        }
+
+    @field:Size(max = 50)
+    @field:Pattern(regexp = NO_NUL, message = NO_NUL_MESSAGE)
+    var genre: String? = null
+        set(value) {
+            field = value
+            present += "genre"
+        }
+
+    var startsAt: OffsetDateTime? = null
+        set(value) {
+            field = value
+            present += "startsAt"
+        }
+
+    var salesOpenAt: OffsetDateTime? = null
+        set(value) {
+            field = value
+            present += "salesOpenAt"
+        }
+
+    @field:Positive
+    var venueId: Long? = null
+        set(value) {
+            field = value
+            present += "venueId"
+        }
+
+    /** The changes to apply; 422 for an empty patch, a cleared (`null`) field or a blank text. */
+    fun toChanges(): EventChanges {
+        if (present.isEmpty()) {
+            throw ValidationFailedException(listOf(FieldError("body", "REQUIRED", "At least one field must be given.")))
+        }
+        val values = mapOf(
+            "title" to title,
+            "genre" to genre,
+            "startsAt" to startsAt,
+            "salesOpenAt" to salesOpenAt,
+            "venueId" to venueId
+        )
+        val errors = present.mapNotNull { name ->
+            val value = values[name]
+            when {
+                value == null -> FieldError(name, "REQUIRED", "Must not be null.")
+                value is String && value.isBlank() -> FieldError(name, "REQUIRED", "Must not be blank.")
+                else -> null
+            }
+        }
+        if (errors.isNotEmpty()) throw ValidationFailedException(errors)
+        return EventChanges(
+            title = title,
+            genre = genre,
+            startsAt = startsAt?.toInstant(),
+            salesOpenAt = salesOpenAt?.toInstant(),
+            venueId = venueId?.let(::VenueId)
+        )
+    }
+}
 
 /**
  * Times leave with the venue's offset in force at that instant: mandatory for `startsAt` ([API-55]);
@@ -181,4 +264,57 @@ class EventController(private val service: EventService, private val poster: Ide
         )
     }
         .toResponseEntity()
+
+    /**
+     * `replaceEvent`: the whole representation is replaced ([API-15]), only before sales open. An
+     * optional `If-Match` must carry the current ETag ([API-33]); the response carries the new one.
+     * Owner-only access is not enforced yet: authentication is not implemented.
+     */
+    @PutMapping(
+        "/{eventId}",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE]
+    )
+    fun replace(
+        @PathVariable eventId: Long,
+        @RequestHeader(HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
+        @RequestBody @Valid input: EventInputDto
+    ): ResponseEntity<EventDto> {
+        val changes = EventChanges(
+            title = requireNotNull(input.title),
+            genre = requireNotNull(input.genre),
+            startsAt = requireNotNull(input.startsAt).toInstant(),
+            salesOpenAt = requireNotNull(input.salesOpenAt).toInstant(),
+            venueId = VenueId(requireNotNull(input.venueId))
+        )
+        return write(eventId, ifMatch, changes)
+    }
+
+    /** `updateEvent`: merge patch of some fields; same rules as [replace]. */
+    @PatchMapping("/{eventId}", consumes = [MERGE_PATCH_JSON], produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun update(
+        @PathVariable eventId: Long,
+        @RequestHeader(HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
+        @RequestBody @Valid patch: EventPatchDto
+    ): ResponseEntity<EventDto> = write(eventId, ifMatch, patch.toChanges())
+
+    /** `deleteEvent`: only before sales open; repeating it answers 404 ([API-13]). */
+    @DeleteMapping("/{eventId}")
+    fun delete(
+        @PathVariable eventId: Long,
+        @RequestHeader(HttpHeaders.IF_MATCH, required = false) ifMatch: String?
+    ): ResponseEntity<Void> {
+        service.delete(parsed { EventId(eventId) }) { matches(ifMatch, it) }
+        return ResponseEntity.noContent().build()
+    }
+
+    private fun write(eventId: Long, ifMatch: String?, changes: EventChanges): ResponseEntity<EventDto> {
+        val written = service.update(parsed { EventId(eventId) }, changes) { matches(ifMatch, it) }
+        return ResponseEntity.ok()
+            .eTag(eventEtagOf(written.version, written.venueVersion))
+            .body(written.event.toDto())
+    }
+
+    private fun matches(ifMatch: String?, current: VersionedEvent): Boolean =
+        ifMatchSatisfied(ifMatch, eventEtagOf(current.version, current.venueVersion))
 }

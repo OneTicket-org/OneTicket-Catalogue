@@ -19,6 +19,7 @@ import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.JoinColumn
+import jakarta.persistence.LockModeType
 import jakarta.persistence.ManyToOne
 import jakarta.persistence.Table
 import jakarta.persistence.Version
@@ -188,6 +189,55 @@ class JpaEventRepository(private val em: EntityManager) : EventRepository {
         )
         return VersionedEvent(created, version = 0, venueVersion = venue.version)
     }
+
+    override fun findForUpdate(id: EventId): VersionedEvent? =
+        em.find(EventEntity::class.java, id.value, LockModeType.PESSIMISTIC_WRITE)?.toVersioned()
+
+    override fun update(
+        id: EventId,
+        title: String,
+        genre: String,
+        startsAt: Instant,
+        salesOpenAt: Instant,
+        venueId: VenueId
+    ): VersionedEvent {
+        val entity = locked(id)
+        val venue = em.find(VenueEntity::class.java, venueId.value)
+            ?: throw VenueNotFoundException(venueId)
+        entity.title = title
+        entity.genre = genre
+        entity.startsAt = startsAt
+        entity.salesOpenAt = salesOpenAt
+        entity.venue = venue
+        // The new row version is assigned at flush, and the response's ETag needs it.
+        em.flush()
+        return entity.toVersioned()
+    }
+
+    override fun delete(id: EventId) = em.remove(locked(id))
+
+    /** The entity already loaded (and locked) in this persistence context. */
+    private fun locked(id: EventId): EventEntity =
+        em.find(EventEntity::class.java, id.value) ?: error("Event ${id.value} is not locked.")
+
+    private fun EventEntity.toVersioned(): VersionedEvent = VersionedEvent(
+        event = Event(
+            id = EventId(requireNotNull(id)),
+            title = title,
+            genre = genre,
+            startsAt = startsAt,
+            salesOpenAt = salesOpenAt,
+            venue = Venue(
+                id = VenueId(requireNotNull(venue.id)),
+                name = venue.name,
+                city = venue.city,
+                country = CountryCode(venue.country),
+                timeZone = ZoneId.of(venue.timeZone)
+            )
+        ),
+        version = version,
+        venueVersion = venue.version
+    )
 
     private fun likeEscaped(text: String): String =
         text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

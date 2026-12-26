@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 import java.net.URI
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 
 /** One invalid field of a 422 body ([STY-20]). */
 data class FieldError(val field: String, val code: String, val detail: String)
@@ -78,6 +80,25 @@ class EventNotFoundException(id: EventId) : ApiException(
     title = "Event not found",
     code = "EVENT_NOT_FOUND",
     detail = "Event ${id.value} does not exist."
+)
+
+/** Sales have opened, so the event is frozen: 409 SALES_OPEN (contract `SalesOpen`). */
+class SalesOpenException(id: EventId, openedAt: OffsetDateTime) : ApiException(
+    status = HttpStatus.CONFLICT,
+    slug = "sales-open",
+    title = "Sales open",
+    code = "SALES_OPEN",
+    detail = "Sales for event ${id.value} opened at ${DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(openedAt)}; " +
+        "the event can no longer be changed."
+)
+
+/** Stale `If-Match`: 412 EVENT_VERSION_MISMATCH ([API-33], contract `EventVersionMismatch`). */
+class EventVersionMismatchException(id: EventId) : ApiException(
+    status = HttpStatus.PRECONDITION_FAILED,
+    slug = "event-version-mismatch",
+    title = "Event changed",
+    code = "EVENT_VERSION_MISMATCH",
+    detail = "Event ${id.value} changed since it was read; re-read it and reapply the change."
 )
 
 class VenueResourceNotFoundException(id: VenueId) : ApiException(
