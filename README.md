@@ -9,14 +9,14 @@ The service uses Spring Boot datasource properties to connect to its own Postgre
 | Environment variable | Required | Local default | Purpose |
 | --- | --- | --- | --- |
 | `SERVER_PORT` | No | `8081` | HTTP port used by the Catalogue process. The local default avoids Keycloak, which publishes host port `8080`. |
-| `SPRING_DATASOURCE_URL` | No | `jdbc:postgresql://localhost:5433/catalogue_db` | JDBC URL for the Catalogue database. |
+| `SPRING_DATASOURCE_URL` | No | `jdbc:postgresql://localhost:5433/catalogue` | JDBC URL for the Catalogue database. |
 | `SPRING_DATASOURCE_USERNAME` | No | `catalogue` | PostgreSQL account used by Catalogue. |
 | `SPRING_DATASOURCE_PASSWORD` | Yes | None | Password for the Catalogue PostgreSQL account. Do not commit this value. |
 | `CATALOGUE_CORS_ALLOWED_ORIGINS` | No | `http://localhost:5173` | Comma-separated exact browser origins allowed to call the API (CORS). The default is the local web page. `*` is refused at boot. |
 
-Start PostgreSQL from the central `OneTicket-Main` Compose project before running Catalogue locally. Set `SPRING_DATASOURCE_PASSWORD` in the IntelliJ run configuration or in the shell environment. Its value should match `CATALOGUE_DB_PASSWORD` in the central, untracked `.env` file.
+Start PostgreSQL from the central `OneTicket-Main` Compose project before running Catalogue locally. The database publishes no host port in `compose.yaml`: add `ports: ["127.0.0.1:5433:5432"]` to `catalogue-db` in `compose.dev.yaml`, then run `docker compose -f compose.yaml -f compose.dev.yaml up -d catalogue-db`. Set `SPRING_DATASOURCE_PASSWORD` in the IntelliJ run configuration or in the shell environment. Its value should match `CATALOGUE_DB_PASSWORD` in the central, untracked `.env` file.
 
-Spring Boot does not load `.env` files automatically. When Catalogue is added as a service to the central Compose project, Compose must explicitly pass the values from its `.env` file to the Catalogue container. Inside Compose, the JDBC URL must use the Compose service name and container port, for example `jdbc:postgresql://postgres:5432/catalogue_db`, rather than the host-local URL above.
+Spring Boot does not load `.env` files automatically. When Catalogue is added as a service to the central Compose project, Compose must explicitly pass the values from its `.env` file to the Catalogue container. Inside Compose, the JDBC URL must use the Compose service name and container port, for example `jdbc:postgresql://catalogue-db:5432/catalogue`, rather than the host-local URL above.
 
 Containers have separate network namespaces, so different services may listen on the same internal port. Only host-published ports need to be unique. For example, a container may listen on `8080` while Compose publishes it as `8081:8080`; `SERVER_PORT` controls the port Spring listens on inside that container.
 
@@ -29,16 +29,25 @@ $env:SPRING_DATASOURCE_PASSWORD = "<value of CATALOGUE_DB_PASSWORD from OneTicke
 
 ## Database schema
 
-Flyway applies the migrations in `src/main/resources/db/migration` at start-up (`V1__venues_events.sql` creates `venues` and `events`); Hibernate only validates the schema.
+Flyway applies the migrations in `src/main/resources/db/migration` at start-up (`V1__venues_events.sql` creates `venues` and `events`, `V2__idempotency_keys.sql` the idempotency key store, `V3__keyset_indexes_and_event_times.sql` adds indexes and the sales-before-start check); Hibernate only validates the schema.
 
 ## API
 
-Every route is under `/api/v1`; the contract is [`docs/catalogue_api.yaml`](docs/catalogue_api.yaml). The tests fail if a served route is missing from it, or if an operation lacks an `operationId` or a parameter/schema lacks a description. Errors are `application/problem+json` with a stable `code`.
+Every route is under `/api/v1`; the contract is [`docs/catalogue_api.yaml`](docs/catalogue_api.yaml). The tests fail if a served route is missing from it, or if an operation lacks an `operationId` or a parameter/schema lacks a description. Errors are `application/problem+json` with a stable `code`. A body with a missing, `null` or invalid field answers `422 VALIDATION_FAILED`; unparseable JSON, unknown fields and wrong JSON types answer `400 MALFORMED_REQUEST`. Event times must fall between years 0001 and 9999 and are stored with microsecond precision.
 
 | Method and path | Auth | Description |
 | --- | --- | --- |
+| `GET /api/v1/venues` | Public | One page of venues. Supports `city`, `country`, `sort` (`name` or `-name`), `limit` and `cursor`. |
+| `GET /api/v1/venues/{venueId}` | Public | One venue with `ETag` and public cache headers. `If-None-Match` can return `304`; an unknown id returns `404 VENUE_NOT_FOUND`. |
 | `GET /api/v1/events` | Public | One page of events `{items, nextCursor, limit}`, with `Cache-Control: public, max-age=300`. |
 | `GET /api/v1/events/{eventId}` | Public | One event, with `Cache-Control: public, max-age=300` and a strong `ETag` (`"v{event version}-{venue version}"`); `If-None-Match` answers `304` while the ETag matches. Unknown id: `404 EVENT_NOT_FOUND`. |
+| `POST /api/v1/events` | Public | Creates an event at an existing venue; requires `Idempotency-Key` header (UUID). Returns `201 Created` with `Location` and `ETag`. Validation: `salesOpenAt` must precede `startsAt` (422 `VALIDATION_FAILED`), valid `venueId` required (422 `VENUE_NOT_FOUND`). |
+| `PUT /api/v1/events/{eventId}` | Public | Replaces the whole event; every field required. Returns `200` with the event and its new `ETag`. |
+| `PATCH /api/v1/events/{eventId}` | Public | JSON Merge Patch (`Content-Type: application/merge-patch+json`); absent fields are kept, `null` or an empty patch answers `422`. Returns `200` with the new `ETag`. |
+| `DELETE /api/v1/events/{eventId}` | Public | Deletes the event: `204`, then `404` when repeated. |
+| `POST /api/v1/venues` | Public | Creates a venue; requires `Idempotency-Key` header (UUID). Returns `201 Created` with `Location` and `ETag: "v0"`. Validation: `country` must be ISO 3166-1 alpha-2 (422 `VALIDATION_FAILED`), `timeZone` must be a valid IANA zone (400 `MALFORMED_REQUEST`). |
+
+`PUT`, `PATCH` and `DELETE` on an event work only before its sales open (`409 SALES_OPEN` afterwards). `If-Match` is optional: when sent and no longer current, the answer is `412 EVENT_VERSION_MISMATCH`. Authentication is not implemented yet, so the organizer role and event ownership required by the contract are not enforced.
 
 `GET /api/v1/events` query parameters, all optional:
 

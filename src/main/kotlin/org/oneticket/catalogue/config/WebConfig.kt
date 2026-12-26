@@ -16,11 +16,11 @@ class WebConfig(private val props: CatalogueProps) : WebMvcConfigurer {
         configurer.addPathPrefix("/api/v1", HandlerTypePredicate.forAnnotation(RestController::class.java))
     }
 
-    // Only public reads exist so far: GET/HEAD. Headers per [API-45]; the API reads no cookies ([API-44]).
+    // Every method the API serves ([API-45]); the API reads no cookies ([API-44]).
     override fun addCorsMappings(registry: CorsRegistry) {
         registry.addMapping("/api/**")
             .allowedOrigins(*props.cors.allowedOrigins.toTypedArray())
-            .allowedMethods("GET", "HEAD")
+            .allowedMethods("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
             .allowedHeaders("Authorization", "Content-Type", "Idempotency-Key", "If-Match", "If-None-Match", "X-Request-Id")
             .exposedHeaders("ETag", "Location", "Retry-After", "X-Request-Id")
             .allowCredentials(false)

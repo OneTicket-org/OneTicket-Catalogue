@@ -27,4 +27,12 @@ COPY --from=build --chown=app:app /workspace/build/libs/*.jar /app/app.jar
 USER app
 EXPOSE 8081
 
+# Structured JSON logs on stdout ([OPS-15]).
+ENV LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
+
+# Liveness only: a database outage must not mark the process for restart ([OPS-18], [OPS-45]).
+# Uses bash's /dev/tcp, so the image needs no HTTP client.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${SERVER_PORT:-8081} && printf 'GET /actuator/health/liveness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

@@ -24,9 +24,10 @@ info:
       `422` bodies list field errors as `{field, code, detail}` ([STY-20]).
     - **Idempotency**: every `POST` requires an `Idempotency-Key` (a UUID generated once per logical
       operation and reused on each retry of it) ([API-23], [API-24]). A finished key replays the stored
-      status and body without re-executing; a key still executing answers `409 IDEMPOTENCY_KEY_IN_USE`;
-      a key reused with a different method, URI or body answers `422 IDEMPOTENCY_KEY_REUSED`
-      ([API-25], [API-26]). Keys are retained for 24 hours (set in configuration [OPS-26]): a retry
+      status and body without re-executing. Concurrent requests may wait for the first transaction
+      and then replay its result; a persisted processing key answers `409 IDEMPOTENCY_KEY_IN_USE`.
+      A key reused with a different method, URI or body answers `422 IDEMPOTENCY_KEY_REUSED`
+      ([API-25], [API-26]). Keys are retained for 24 hours: a retry
       is safe within that window ([API-27]).
     - **Pagination**: cursor (keyset) pagination with the envelope `{items, nextCursor, limit}`
       ([API-35], [API-38]). `limit` defaults to 50 and is clamped to 200 (set in configuration
@@ -869,7 +870,7 @@ components:
       schema:
         type: string
         minLength: 1
-        maxLength: 512
+        maxLength: 1024
       example: MjAyOS0wOS0xNXw0MTg
     IdempotencyKey:
       name: Idempotency-Key

@@ -11,7 +11,7 @@ import org.springframework.web.filter.OncePerRequestFilter
 import java.util.UUID
 
 private const val REQUEST_ID_HEADER = "X-Request-Id"
-private val SAFE_REQUEST_ID = Regex("^[A-Za-z0-9._-]{1,64}$")
+private val SAFE_REQUEST_ID = Regex("^[A-Za-z0-9._-]{1,128}$")
 
 /**
  * Correlation id ([OPS-12], [OPS-13], [STY-14]): reuses the caller's `X-Request-Id` when it is a

@@ -6,9 +6,14 @@ import java.time.ZoneId
 import java.util.Base64
 import java.util.zip.CRC32
 
-// Domain types of the event list ([SVC-06], [SVC-11]): no JSON, no SQL.
+// Domain types of venues and events ([SVC-06], [SVC-11]): no JSON, no SQL.
 
-data class Venue(val id: VenueId, val name: String, val city: String, val country: CountryCode, val timeZone: ZoneId)
+data class Venue(val id: VenueId, val name: String, val city: String, val country: CountryCode, val timeZone: ZoneId) {
+    init {
+        requireLength("name", name, 200)
+        requireLength("city", city, 100)
+    }
+}
 
 data class Event(
     val id: EventId,
@@ -17,7 +22,27 @@ data class Event(
     val startsAt: Instant,
     val salesOpenAt: Instant,
     val venue: Venue
+) {
+    init {
+        requireLength("title", title, 200)
+        requireLength("genre", genre, 50)
+        require(salesOpenAt.isBefore(startsAt)) { "salesOpenAt must be earlier than startsAt." }
+    }
+}
+
+private fun requireLength(name: String, value: String, max: Int) =
+    require(value.length in 1..max) { "$name must be 1 to $max characters long." }
+
+/** The fields a write changes on an existing event; null keeps the current value. */
+data class EventChanges(
+    val title: String? = null,
+    val genre: String? = null,
+    val startsAt: Instant? = null,
+    val salesOpenAt: Instant? = null,
+    val venueId: VenueId? = null
 )
+
+data class VersionedVenue(val venue: Venue, val version: Long)
 
 /**
  * An event as read on its own, with the row versions of the event and of its venue: the representation
@@ -54,19 +79,18 @@ data class EventFilters(
 ) {
     init {
         if (fromDate != null && toDate != null) require(!toDate.isBefore(fromDate)) { "toDate must not precede fromDate." }
-        requireLength("title", title, 200)
-        requireLength("city", city, 100)
-        requireLength("genre", genre, 50)
-    }
-
-    private fun requireLength(name: String, value: String?, max: Int) {
-        if (value != null) require(value.length in 1..max) { "$name must be 1 to $max characters long." }
+        require(fromDate == null || fromDate in SUPPORTED_INSTANTS) { "fromDate is out of the supported range." }
+        require(toDate == null || toDate in SUPPORTED_INSTANTS) { "toDate is out of the supported range." }
+        requireFilterText("title", title, 200)
+        requireFilterText("city", city, 100)
+        requireFilterText("genre", genre, 50)
     }
 
     /** Identifies the filters a cursor was issued for, so it cannot be replayed on another query. */
     fun fingerprint(): String {
         val canonical = listOf(fromDate, toDate, title?.lowercase(), venueId?.value, city?.lowercase(), country?.value, genre?.lowercase())
-            .joinToString("\u0000")
+            // An absent filter is empty (no filter can be), so it never collides with the text "null".
+            .joinToString("\u0000") { it?.toString().orEmpty() }
         return CRC32().apply { update(canonical.toByteArray(UTF_8)) }.value.toString(16)
     }
 }
@@ -96,7 +120,8 @@ data class EventCursor(val key: SortKey, val id: EventId) {
     }
 
     companion object {
-        private const val MAX_TOKEN_LENGTH = 512
+        // A 200-character title can take 600 UTF-8 bytes, about 850 characters once encoded.
+        const val MAX_TOKEN_LENGTH = 1024
 
         fun after(last: Event, sort: EventSort): EventCursor =
             EventCursor(if (sort.byTitle) SortKey.Title(last.title) else SortKey.StartsAt(last.startsAt), last.id)
@@ -110,8 +135,12 @@ data class EventCursor(val key: SortKey, val id: EventId) {
             val (sort, fingerprint, id, value) = parts
             if (sort != search.sort.wireName || fingerprint != search.filters.fingerprint()) return null
             val eventId = id.toLongOrNull()?.takeIf { it >= 1 }?.let(::EventId) ?: return null
-            val key = if (search.sort.byTitle) SortKey.Title(value)
-            else SortKey.StartsAt(runCatching { Instant.parse(value) }.getOrNull() ?: return null)
+            val key = if (search.sort.byTitle) {
+                SortKey.Title(value.takeUnless { it.hasNulCharacter() } ?: return null)
+            } else {
+                val instant = runCatching { Instant.parse(value) }.getOrNull()
+                SortKey.StartsAt(instant?.takeIf { it in SUPPORTED_INSTANTS } ?: return null)
+            }
             return EventCursor(key, eventId)
         }
     }

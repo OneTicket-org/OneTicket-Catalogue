@@ -1,6 +1,7 @@
 package org.oneticket.catalogue.errors
 
 import org.oneticket.catalogue.domain.EventId
+import org.oneticket.catalogue.domain.VenueId
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.http.HttpHeaders
@@ -17,6 +18,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 import java.net.URI
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 
 /** One invalid field of a 422 body ([STY-20]). */
 data class FieldError(val field: String, val code: String, val detail: String)
@@ -77,6 +80,64 @@ class EventNotFoundException(id: EventId) : ApiException(
     title = "Event not found",
     code = "EVENT_NOT_FOUND",
     detail = "Event ${id.value} does not exist."
+)
+
+/** Sales have opened, so the event is frozen: 409 SALES_OPEN (contract `SalesOpen`). */
+class SalesOpenException(id: EventId, openedAt: OffsetDateTime) : ApiException(
+    status = HttpStatus.CONFLICT,
+    slug = "sales-open",
+    title = "Sales open",
+    code = "SALES_OPEN",
+    detail = "Sales for event ${id.value} opened at ${DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(openedAt)}; " +
+        "the event can no longer be changed."
+)
+
+/** Stale `If-Match`: 412 EVENT_VERSION_MISMATCH ([API-33], contract `EventVersionMismatch`). */
+class EventVersionMismatchException(id: EventId) : ApiException(
+    status = HttpStatus.PRECONDITION_FAILED,
+    slug = "event-version-mismatch",
+    title = "Event changed",
+    code = "EVENT_VERSION_MISMATCH",
+    detail = "Event ${id.value} changed since it was read; re-read it and reapply the change."
+)
+
+class VenueResourceNotFoundException(id: VenueId) : ApiException(
+    status = HttpStatus.NOT_FOUND,
+    slug = "venue-not-found",
+    title = "Venue not found",
+    code = "VENUE_NOT_FOUND",
+    detail = "Venue ${id.value} does not exist."
+)
+
+/**
+ * The venue referenced by a created event does not exist: 422 VENUE_NOT_FOUND (contract
+ * `VenueReferenceNotFound`); the field is `venueId` with the per-field code NOT_FOUND ([STY-20]).
+ */
+class VenueNotFoundException(id: VenueId) : ApiException(
+    status = HttpStatus.UNPROCESSABLE_CONTENT,
+    slug = "venue-not-found",
+    title = "Venue not found",
+    code = "VENUE_NOT_FOUND",
+    detail = "Venue ${id.value} does not exist.",
+    extras = mapOf("errors" to listOf(FieldError("venueId", "NOT_FOUND", "No venue with this id.")))
+)
+
+/** A request with this Idempotency-Key is still being processed: 409 IDEMPOTENCY_KEY_IN_USE ([API-25]). */
+class IdempotencyKeyInUseException : ApiException(
+    status = HttpStatus.CONFLICT,
+    slug = "idempotency-key-in-use",
+    title = "Idempotency key in use",
+    code = "IDEMPOTENCY_KEY_IN_USE",
+    detail = "A request with this Idempotency-Key is still being processed; retry later."
+)
+
+/** The Idempotency-Key was finished with a different request: 422 IDEMPOTENCY_KEY_REUSED ([API-26]). */
+class IdempotencyKeyReusedException : ApiException(
+    status = HttpStatus.UNPROCESSABLE_CONTENT,
+    slug = "idempotency-key-reused",
+    title = "Idempotency key reused",
+    code = "IDEMPOTENCY_KEY_REUSED",
+    detail = "This Idempotency-Key was already used with a different request."
 )
 
 /** Maps a Jakarta constraint to the validation codes of the contract ([STY-20]). */
